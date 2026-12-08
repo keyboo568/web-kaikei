@@ -1,9 +1,9 @@
 'use strict';
-// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）
+// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）・マスタ（master.js）
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -148,7 +148,7 @@ async function putFile(path, bytes, message, sha) {
     return j.content;
   } catch (e) {
     if (sha && (e.status === 409 || e.status === 422)) {
-      throw new Error('別の画面で先に保存されていました（' + path + '）。上書きせずに止めました。画面を読み込み直してから、もう一度取り込んでください。');
+      throw new Error('別の画面で先に保存されていました（' + path + '）。上書きせずに止めました。画面を読み込み直してから、もう一度やり直してください。');
     }
     throw e;
   }
@@ -193,6 +193,7 @@ async function loadAll() {
     const data = JSON.parse(await readBlobText(t.sha));
     stmts[m[1]] = { data, sha: t.sha };
   }
+  await loadMasters(tree);
 }
 function allRows() {
   return Object.values(stmts).flatMap((s) => s.data.rows || []);
@@ -472,13 +473,15 @@ function renderAll() {
   renderReceived();
   renderListFilters();
   renderList();
+  renderMaster();
 }
 
-// ---------- タブ（取り込み／明細一覧） ----------
+// ---------- タブ（取り込み／明細一覧／マスタ） ----------
 function showTab(name) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   $('tab-import').hidden = name !== 'import';
   $('tab-list').hidden = name !== 'list';
+  $('tab-master').hidden = name !== 'master';
 }
 function setupTabs() {
   for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -532,6 +535,7 @@ function init() {
   $('version').textContent = 'v' + VERSION;
   setupDrop();
   setupTabs();
+  setupMaster();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.4.0">
+<link rel="stylesheet" href="style.css?v=0.5.0">
 </head>
 <body>
 <header>
@@ -31,6 +31,7 @@
     <nav id="tabs">
       <button type="button" data-tab="import" class="on">取り込み</button>
       <button type="button" data-tab="list">明細一覧</button>
+      <button type="button" data-tab="master">マスタ</button>
     </nav>
 
     <div id="tab-import">
@@ -67,10 +68,38 @@
       <p id="list-summary" class="muted"></p>
       <div id="list"></div>
     </div>
+
+    <!-- マスタ（勘定科目・小科目・取引先・部門・税区分） -->
+    <div id="tab-master" hidden>
+      <nav id="mtabs" class="subtabs">
+        <button type="button" data-m="accounts" class="on">勘定科目・小科目</button>
+        <button type="button" data-m="partners">取引先</button>
+        <button type="button" data-m="departments">部門</button>
+        <button type="button" data-m="taxes">税区分</button>
+      </nav>
+      <div class="filter">
+        <label>さがす <input id="m-q" type="search" autocomplete="off"></label>
+        <label><input id="m-unused" type="checkbox"> 使わないものも出す</label>
+      </div>
+      <div id="master"></div>
+    </div>
   </section>
 
   <p id="error" class="error" hidden></p>
 </main>
+
+<!-- マスタを足す・直す小窓 -->
+<dialog id="m-dialog">
+  <form id="m-form">
+    <h2 id="m-title"></h2>
+    <div id="m-fields"></div>
+    <p id="m-error" class="error"></p>
+    <div class="actions">
+      <button type="submit" class="primary">保存</button>
+      <button type="button" id="m-cancel">やめる</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- 読み込み中の表示 -->
 <div id="busy" hidden>
@@ -80,7 +109,8 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.4.0"></script>
-<script src="app.js?v=0.4.0"></script>
+<script src="formats.js?v=0.5.0"></script>
+<script src="master.js?v=0.5.0"></script>
+<script src="app.js?v=0.5.0"></script>
 </body>
 </html>
