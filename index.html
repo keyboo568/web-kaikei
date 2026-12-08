@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>WEB会計</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>WEB会計</h1>
+  <span id="version" class="muted"></span>
+  <button id="reset" class="link" hidden>鍵を入れ直す</button>
+</header>
+
+<main>
+  <!-- この端末で1回だけ：GitHub の鍵を入れる（ブラウザの中にだけ保存。コードには入れない） -->
+  <section id="setup" hidden>
+    <h2>はじめの設定（この端末で1回だけ）</h2>
+    <form id="setup-form">
+      <label>GitHub のユーザー名<input id="owner" autocomplete="off" spellcheck="false"></label>
+      <label>データの置き場（非公開）<input id="repo" autocomplete="off" spellcheck="false" value="web-kaikei-data"></label>
+      <label>鍵<input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+      <button type="submit" class="primary">つないで確かめる</button>
+    </form>
+    <p class="muted">鍵はこのブラウザの中にだけ保存します。</p>
+  </section>
+
+  <section id="main" hidden>
+    <h2>明細CSVの取り込み</h2>
+    <div id="dropzone" tabindex="0">
+      <p class="big">ここにCSVをドラッグ＆ドロップ</p>
+      <p class="muted">複数ファイルをまとめて落としてもOK</p>
+      <button id="pick" type="button">ファイルを選ぶ</button>
+      <input id="file-input" type="file" accept=".csv,.txt,.tsv,text/csv" multiple hidden>
+    </div>
+
+    <div id="results"></div>
+
+    <h2>受け取ったCSV</h2>
+    <p class="muted">保存先：GitHub <code id="import-dir"></code></p>
+    <div id="received"><p class="muted">読み込み中…</p></div>
+  </section>
+
+  <p id="error" class="error" hidden></p>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
