@@ -1,13 +1,16 @@
 'use strict';
-// WEB会計 — 明細CSVの入口（受け取って GitHub の非公開の置き場に保存するだけ。仕訳はまだしない）
-// 鍵は代表者が GitHub で発行し、端末ごとに1回入れる。ブラウザの中にだけ保存し、コードには書かない。
+// WEB会計 — 明細CSVの取り込み
+// ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
+// データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
+const STATEMENT_DIR = 'statements';
 const LS_CONF = 'wk_github';        // { owner, repo, token }（この端末にだけ保存）
 const ACCEPT_EXT = ['csv', 'txt', 'tsv'];
+const F = window.Formats;
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,7 +35,7 @@ function savedOwnerRepo() {
   try { return JSON.parse(localStorage.getItem(LS_CONF) || 'null') || {}; } catch { return {}; }
 }
 
-// ---------- 画面の切り替え ----------
+// ---------- 画面の切り替え・読み込み中の表示 ----------
 function show(section) {
   for (const id of ['setup', 'main']) $(id).hidden = id !== section;
   $('reset').hidden = section !== 'main';
@@ -41,6 +44,13 @@ function showError(msg) {
   const el = $('error');
   el.textContent = msg || '';
   el.hidden = !msg;
+}
+function busyOn(msg) {
+  $('busy-msg').textContent = msg;
+  $('busy').hidden = false;
+}
+function busyOff() {
+  $('busy').hidden = true;
 }
 
 // ---------- GitHub API ----------
@@ -101,42 +111,57 @@ async function checkRepo(conf) {
   return repoState;
 }
 
-async function listImports() {
+// 置き場の中のファイル一覧（パス・印・大きさ）
+async function listTree() {
   const c = getConf();
   if (!repoState) await checkRepo(c);
-  let j;
   try {
-    j = await gh('GET', repoBase(c) + '/git/trees/' + encodeURIComponent(repoState.branch) + '?recursive=1');
+    const j = await gh('GET', repoBase(c) + '/git/trees/' + encodeURIComponent(repoState.branch) + '?recursive=1');
+    return (j.tree || []).filter((t) => t.type === 'blob');
   } catch (e) {
     if (e.status === 409 || e.status === 404) return []; // 置き場がまだ空
     throw e;
   }
-  return (j.tree || []).filter((t) => t.type === 'blob' && t.path.startsWith(IMPORT_DIR + '/'));
+}
+async function readBlobText(sha) {
+  const j = await gh('GET', repoBase(getConf()) + '/git/blobs/' + sha);
+  const bin = atob(String(j.content || '').replace(/\s/g, ''));
+  const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+  return new TextDecoder('utf-8').decode(bytes);
 }
 
 function encPath(p) {
   return p.split('/').map(encodeURIComponent).join('/');
 }
 function toBase64(buf) {
-  const u = new Uint8Array(buf);
+  const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   let s = '';
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
   return btoa(s);
 }
-// 同じ名前のファイルがその日にもうあれば「名前 (2).csv」のように変えて保存する（上書きはしない）
-async function uploadNew(dir, name, buf) {
-  const c = getConf();
+// ファイルを書く。sha を渡すと「その版から変わっていないとき」だけ上書きする（別の画面で先に保存されていたら止める）
+async function putFile(path, bytes, message, sha) {
+  const body = { message, content: toBase64(bytes) };
+  if (sha) body.sha = sha;
+  try {
+    const j = await gh('PUT', repoBase(getConf()) + '/contents/' + encPath(path), body);
+    return j.content;
+  } catch (e) {
+    if (sha && (e.status === 409 || e.status === 422)) {
+      throw new Error('別の画面で先に保存されていました（' + path + '）。上書きせずに止めました。画面を読み込み直してから、もう一度取り込んでください。');
+    }
+    throw e;
+  }
+}
+// 原本のCSVを保存する。同じ名前がその日にもうあれば「名前 (2).csv」で保存する（上書きはしない）
+async function uploadRaw(dir, name, buf) {
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ex = dot > 0 ? name.slice(dot) : '';
-  const content = toBase64(buf);
   for (let n = 1; n <= 30; n++) {
     const fname = n === 1 ? name : stem + ' (' + n + ')' + ex;
-    const path = dir + '/' + fname;
-    const body = { message: '明細CSVを取り込み: ' + fname, content };
     try {
-      const j = await gh('PUT', repoBase(c) + '/contents/' + encPath(path), body);
-      return j.content;
+      return await putFile(dir + '/' + fname, buf, '明細CSVの原本を保存: ' + fname);
     } catch (e) {
       if (e.status === 422) continue; // 同じ名前がある → 次の名前で
       throw e;
@@ -145,7 +170,7 @@ async function uploadNew(dir, name, buf) {
   throw new Error('同じ名前のファイルが多すぎます');
 }
 
-// Git と同じ計算で中身の印（ハッシュ）を出す（同じ中身のファイルを二重に保存しないため）
+// Git と同じ計算で中身の印（ハッシュ）を出す（同じ中身の原本を二重に保存しないため）
 async function gitBlobSha(buf) {
   const head = new TextEncoder().encode('blob ' + buf.byteLength + '\0');
   const all = new Uint8Array(head.length + buf.byteLength);
@@ -155,27 +180,30 @@ async function gitBlobSha(buf) {
   return Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// ---------- CSV の中身を軽く見る（文字コードと行数だけ） ----------
-function peek(buf) {
-  let text, enc;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-    enc = 'UTF-8';
-  } catch {
-    text = new TextDecoder('shift_jis').decode(buf);
-    enc = 'Shift_JIS';
+// ---------- 取り込んだ明細（statements/<会計年度>.json） ----------
+// stmts[年度] = { data: { fiscalYear, rows: [...] }, sha }
+let stmts = {};
+let tree = [];
+async function loadAll() {
+  tree = await listTree();
+  stmts = {};
+  for (const t of tree) {
+    const m = new RegExp('^' + STATEMENT_DIR + '/(\\d{4})\\.json$').exec(t.path);
+    if (!m) continue;
+    const data = JSON.parse(await readBlobText(t.sha));
+    stmts[m[1]] = { data, sha: t.sha };
   }
-  const rows = text.replace(/^﻿/, '').split(/\r\n|\n|\r/).filter((l) => l.trim() !== '').length;
-  return { enc, rows };
+}
+function allRows() {
+  return Object.values(stmts).flatMap((s) => s.data.rows || []);
 }
 
-// ---------- 取り込み ----------
+// ---------- 表示の小物 ----------
 function today() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 function cleanName(name) {
-  // フォルダの区切りや制御文字を除く
   const n = name.replace(/[\\/\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '').trim();
   return n || 'meisai.csv';
 }
@@ -188,9 +216,12 @@ function fmtSize(n) {
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
   return (n / 1024 / 1024).toFixed(1) + ' MB';
 }
+const yen = (n) => (n == null ? '' : (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('ja-JP'));
 function esc(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+const md = (d) => (d ? d.slice(5).replace('-', '/') : '');
+const ymd = (d) => (d ? d.replace(/-/g, '/') : '');
 
 function onAuthError(e) {
   forgetToken();
@@ -200,78 +231,179 @@ function onAuthError(e) {
   showError(e.message + '。もう一度、鍵を入れてください。');
 }
 
-let busy = false;
-async function handleFiles(fileList) {
-  const files = Array.from(fileList || []);
-  if (!files.length || busy) return;
-  busy = true;
-  showError('');
-  const out = $('results');
-  out.innerHTML = '<p class="muted">保存中…</p>';
-  const rows = [];
-  try {
-    await checkRepo(); // 保存の前に毎回、非公開かを確かめる
-    const existing = await listImports();
-    const known = new Map(existing.map((f) => [f.sha, f.path]));
-    const dir = IMPORT_DIR + '/' + today();
-    for (const f of files) {
-      const r = { name: f.name, size: f.size, info: '', status: '', cls: '' };
-      rows.push(r);
-      if (!ACCEPT_EXT.includes(ext(f.name))) {
-        r.status = 'CSVではないので飛ばしました'; r.cls = 'skip';
-        continue;
-      }
-      try {
-        const buf = await f.arrayBuffer();
-        const p = peek(buf);
-        r.info = p.enc + '・' + p.rows + '行';
-        const sha = await gitBlobSha(buf);
-        if (known.has(sha)) {
-          r.status = '同じ中身のファイルが保存済みなので飛ばしました（' + known.get(sha).slice(IMPORT_DIR.length + 1) + '）';
-          r.cls = 'skip';
-          continue;
-        }
-        const saved = await uploadNew(dir, cleanName(f.name), buf);
-        known.set(saved.sha || sha, saved.path);
-        r.status = '保存しました'; r.cls = 'ok';
-      } catch (e) {
-        if (e instanceof AuthError) throw e;
-        r.status = '失敗：' + e.message; r.cls = 'ng';
-      }
+// ---------- 取り込み状況（いつまで取り込んだか） ----------
+function renderStatus() {
+  const rows = allRows();
+  const html = F.ACCOUNTS.map((a) => {
+    const mine = rows.filter((r) => r.account === a.id);
+    if (!mine.length) {
+      return '<tr><td>' + esc(a.name) + '</td><td class="muted">まだ</td><td></td><td></td><td></td></tr>';
     }
-  } catch (e) {
-    busy = false;
-    out.innerHTML = '';
-    if (e instanceof AuthError) { onAuthError(e); return; }
-    showError('保存できませんでした：' + e.message);
-    return;
-  }
-  out.innerHTML = rows.length ? '<table><thead><tr><th>ファイル</th><th>中身</th><th>結果</th></tr></thead><tbody>'
-    + rows.map((r) => '<tr><td class="name">' + esc(r.name) + '<div class="muted">' + fmtSize(r.size) + '</div></td>'
-      + '<td>' + esc(r.info) + '</td><td class="' + r.cls + '">' + esc(r.status) + '</td></tr>').join('')
-    + '</tbody></table>' : '';
-  busy = false;
-  await refreshReceived();
+    const lastDate = mine.reduce((m, r) => (r.date > m ? r.date : m), '');
+    const firstDate = mine.reduce((m, r) => (r.date < m ? r.date : m), '9999');
+    const lastImport = mine.reduce((m, r) => (r.importedAt > m ? r.importedAt : m), '');
+    const lastPay = a.kind === 'card' ? mine.reduce((m, r) => (r.payDate && r.payDate > m ? r.payDate : m), '') : '';
+    return '<tr><td>' + esc(a.name) + '</td>'
+      + '<td><b>' + ymd(lastDate) + '</b> まで<div class="muted">' + ymd(firstDate) + ' から</div></td>'
+      + '<td class="num">' + mine.length + '件</td>'
+      + '<td>' + (lastPay ? ymd(lastPay) + ' 払い分' : (a.kind === 'card' ? '' : '－')) + '</td>'
+      + '<td class="muted">' + ymd(lastImport.slice(0, 10)) + '</td></tr>';
+  }).join('');
+  $('status').innerHTML = '<table><thead><tr><th>銀行・カード</th><th>明細の日付</th><th>件数</th><th>確定した請求</th><th>最後に取り込んだ日</th></tr></thead><tbody>'
+    + html + '</tbody></table>';
 }
 
-async function refreshReceived() {
-  const box = $('received');
+function renderReceived() {
+  const files = tree.filter((t) => t.path.startsWith(IMPORT_DIR + '/'));
+  $('received-count').textContent = files.length + '件';
+  if (!files.length) { $('received').innerHTML = '<p class="muted">まだありません</p>'; return; }
+  files.sort((a, b) => (b.path > a.path ? 1 : -1));
+  $('received').innerHTML = '<table><thead><tr><th>受け取った日</th><th>ファイル</th><th>大きさ</th></tr></thead><tbody>'
+    + files.map((f) => {
+      const rel = f.path.slice(IMPORT_DIR.length + 1);
+      const i = rel.indexOf('/');
+      return '<tr><td>' + esc(i > 0 ? rel.slice(0, i) : '') + '</td><td class="name">' + esc(i > 0 ? rel.slice(i + 1) : rel)
+        + '</td><td class="num">' + fmtSize(f.size || 0) + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+// ---------- ドロップ → 読み込み → 取り込む前の確認 ----------
+let pending = null; // [{ file, buf, sha, res, cls }]
+
+async function handleFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length || !$('busy').hidden) return;
+  showError('');
+  $('preview').innerHTML = '';
+  pending = null;
   try {
-    const files = await listImports();
-    if (!files.length) { box.innerHTML = '<p class="muted">まだありません</p>'; return; }
-    files.sort((a, b) => (b.path > a.path ? 1 : -1));
-    box.innerHTML = '<table><thead><tr><th>受け取った日</th><th>ファイル</th><th>大きさ</th></tr></thead><tbody>'
-      + files.map((f) => {
-        const rel = f.path.slice(IMPORT_DIR.length + 1);
-        const i = rel.indexOf('/');
-        const day = i > 0 ? rel.slice(0, i) : '';
-        const name = i > 0 ? rel.slice(i + 1) : rel;
-        return '<tr><td>' + esc(day) + '</td><td class="name">' + esc(name) + '</td><td class="num">' + fmtSize(f.size || 0) + '</td></tr>';
-      }).join('')
-      + '</tbody></table>';
+    busyOn('置き場を確かめています…');
+    await checkRepo();
+    await loadAll();
+    const items = [];
+    const existing = allRows();
+    const knownRaw = new Set(tree.filter((t) => t.path.startsWith(IMPORT_DIR + '/')).map((t) => t.sha));
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      busyOn('読み込んでいます（' + (i + 1) + '/' + files.length + '）' + f.name);
+      const it = { file: f };
+      items.push(it);
+      if (!ACCEPT_EXT.includes(ext(f.name))) { it.error = 'CSVではないので飛ばします'; continue; }
+      it.buf = await f.arrayBuffer();
+      it.sha = await gitBlobSha(it.buf);
+      it.rawSaved = knownRaw.has(it.sha);
+      it.res = F.readFile(it.buf);
+      if (it.res.error) { it.error = it.res.error; continue; }
+      // 同じ口座の、取り込み済み＋この回で先に読んだファイルの新しい行と比べる
+      const acc = it.res.account.id;
+      const before = existing.filter((r) => r.account === acc)
+        .concat(items.filter((x) => x !== it && x.cls && x.res.account.id === acc).flatMap((x) => x.cls.fresh));
+      it.cls = F.classify(it.res.rows, before, it.res.format.dedupe);
+    }
+    pending = items;
+    renderPreview();
   } catch (e) {
     if (e instanceof AuthError) { onAuthError(e); return; }
-    box.innerHTML = '<p class="error">一覧を読めませんでした：' + esc(e.message) + '</p>';
+    showError('読み込めませんでした：' + e.message);
+  } finally {
+    busyOff();
+  }
+}
+
+function rowTable(list, acc) {
+  if (!list.length) return '';
+  const card = acc && acc.kind === 'card';
+  return '<table class="rows"><thead><tr><th>日付</th><th>' + (card ? '利用先' : '摘要') + '</th><th class="num">'
+    + (card ? '利用金額' : '入出金') + '</th>' + (card ? '' : '<th class="num">残高</th>') + '</tr></thead><tbody>'
+    + list.map((r) => '<tr><td>' + md(r.date) + '</td><td class="name">' + esc(r.desc)
+      + (r.memo ? '<div class="muted">' + esc(r.memo) + '</div>' : '') + (r.partner ? '<div class="muted">' + esc(r.partner) + '</div>' : '')
+      + '</td><td class="num ' + (!card && r.amount > 0 ? 'ok' : '') + '">' + yen(r.amount) + '</td>'
+      + (card ? '' : '<td class="num muted">' + yen(r.balance) + '</td>') + '</tr>').join('')
+    + '</tbody></table>';
+}
+
+function renderPreview() {
+  const items = pending || [];
+  let totalNew = 0;
+  const blocks = items.map((it) => {
+    const head = '<div class="file-head"><b>' + esc(it.file.name) + '</b> <span class="muted">' + fmtSize(it.file.size) + '</span></div>';
+    if (it.error) return '<div class="file skip">' + head + '<p>' + esc(it.error) + '</p></div>';
+    const r = it.res, c = it.cls, acc = r.account;
+    totalNew += c.fresh.length;
+    const dates = r.rows.map((x) => x.date).sort();
+    let info = esc(acc.name) + '　' + ymd(dates[0]) + '〜' + ymd(dates[dates.length - 1]) + '　' + r.rows.length + '件';
+    if (r.payDate) {
+      const okSum = r.total === r.sumBilled;
+      info += '<br>' + ymd(r.payDate) + ' 払いの請求　合計 ' + yen(r.total) + '円 '
+        + (okSum ? '<span class="ok">（明細の合計と一致）</span>' : '<span class="ng">（明細の合計 ' + yen(r.sumBilled) + '円と合いません）</span>');
+    }
+    const parts = [
+      '<span class="ok">新しく入る ' + c.fresh.length + '件</span>',
+      '<span class="skip">重複として飛ばす ' + c.dup.length + '件</span>',
+    ];
+    if (c.before.length) parts.push('<span class="muted">記帳開始（' + ymd(F.START_DATE) + '）より前なので飛ばす ' + c.before.length + '件</span>');
+    return '<div class="file">' + head + '<p>' + info + '</p><p>' + parts.join('　') + '</p>'
+      + (c.fresh.length ? '<details open><summary>新しく入る明細</summary>' + rowTable(c.fresh, acc) + '</details>' : '')
+      + (c.dup.length ? '<details><summary>重複として飛ばす明細</summary>' + rowTable(c.dup, acc) + '</details>' : '')
+      + (c.before.length ? '<details><summary>記帳開始より前の明細</summary>' + rowTable(c.before, acc) + '</details>' : '')
+      + '</div>';
+  }).join('');
+  const canImport = items.some((it) => it.cls);
+  $('preview').innerHTML = '<h2>取り込む前の確認</h2>' + blocks
+    + '<div class="actions">'
+    + (canImport ? '<button id="do-import" class="primary">' + (totalNew ? totalNew + '件を取り込む' : '原本だけ保存する') + '</button>' : '')
+    + '<button id="cancel-import">やめる</button></div>';
+  if (canImport) $('do-import').addEventListener('click', doImport);
+  $('cancel-import').addEventListener('click', () => { pending = null; $('preview').innerHTML = ''; });
+  $('preview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function doImport() {
+  const items = (pending || []).filter((it) => it.cls);
+  if (!items.length || !$('busy').hidden) return;
+  showError('');
+  const now = new Date().toISOString();
+  const day = today();
+  try {
+    // 1) 原本のCSVを保存（同じ中身がすでにあれば保存しない）
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      busyOn('原本を保存しています（' + (i + 1) + '/' + items.length + '）' + it.file.name);
+      if (it.rawSaved) { it.rawPath = (tree.find((t) => t.sha === it.sha) || {}).path || ''; continue; }
+      const saved = await uploadRaw(IMPORT_DIR + '/' + day, cleanName(it.file.name), it.buf);
+      it.rawPath = saved.path;
+    }
+    // 2) 新しい明細を会計年度ごとのファイルに足す
+    busyOn('明細を保存しています…');
+    const add = {};
+    for (const it of items) {
+      for (const r of it.cls.fresh) {
+        const fy = String(F.fiscalYear(r.date));
+        (add[fy] = add[fy] || []).push({
+          id: crypto.randomUUID(), ...r, source: it.rawPath, importedAt: now, journalized: false, confirmed: true,
+        });
+      }
+    }
+    for (const fy of Object.keys(add).sort()) {
+      const cur = stmts[fy] || { data: { fiscalYear: Number(fy), rows: [] }, sha: null };
+      const data = { fiscalYear: Number(fy), rows: cur.data.rows.concat(add[fy]) };
+      data.rows.sort((a, b) => (a.account === b.account ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : (a.account < b.account ? -1 : 1)));
+      const bytes = new TextEncoder().encode(JSON.stringify(data, null, 1));
+      busyOn('明細を保存しています（' + fy + '年10月期）…');
+      await putFile(STATEMENT_DIR + '/' + fy + '.json', bytes, '明細を取り込み: ' + add[fy].length + '件', cur.sha);
+    }
+    const n = Object.values(add).reduce((s, a) => s + a.length, 0);
+    pending = null;
+    $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。</p>';
+    busyOn('一覧を更新しています…');
+    await loadAll();
+    renderStatus();
+    renderReceived();
+  } catch (e) {
+    if (e instanceof AuthError) { onAuthError(e); return; }
+    showError('取り込めませんでした：' + e.message);
+  } finally {
+    busyOff();
   }
 }
 
@@ -304,19 +436,21 @@ async function enterMain() {
   show('main');
   showError('');
   try {
+    busyOn('読み込んでいます…');
     await checkRepo();
+    await loadAll();
+    renderStatus();
+    renderReceived();
   } catch (e) {
     if (e instanceof AuthError) { onAuthError(e); return; }
-    $('received').innerHTML = '';
     showError(e.message);
-    return;
+  } finally {
+    busyOff();
   }
-  refreshReceived();
 }
 
 function init() {
   $('version').textContent = 'v' + VERSION;
-  $('import-dir').textContent = IMPORT_DIR + '/<受け取った日>/';
   setupDrop();
 
   $('setup-form').addEventListener('submit', async (e) => {
@@ -326,10 +460,13 @@ function init() {
     if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(c.token)) { showError('鍵の形が違うようです。github_pat_ で始まる文字をそのまま貼ってください。'); return; }
     showError('');
     try {
+      busyOn('つないでいます…');
       await checkRepo(c);
     } catch (err) {
       showError(err.message);
       return;
+    } finally {
+      busyOff();
     }
     saveConf(c);
     $('token').value = '';

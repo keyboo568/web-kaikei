@@ -89,4 +89,56 @@ td.name { word-break: break-all; }
 .ok { color: var(--ok); }
 .skip { color: var(--warn); }
 .ng { color: var(--ng); }
-#results table { margin-top: 12px; }
+.ng { color: var(--ng); }
+
+/* 取り込む前の確認 */
+#preview .file {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 10px 0;
+}
+#preview .file p { margin: 6px 0; font-size: 14px; }
+#preview .file.skip p { color: var(--warn); }
+#preview details { margin: 6px 0; }
+#preview summary { cursor: pointer; font-size: 14px; }
+#preview table.rows { margin-top: 6px; font-size: 13px; }
+#preview .actions { display: flex; gap: 8px; margin: 12px 0 4px; }
+#preview .done { font-size: 15px; margin: 12px 0; }
+#received-box { margin-top: 24px; }
+#received-box summary { cursor: pointer; font-size: 14px; }
+#received-box table { margin-top: 8px; }
+
+/* 読み込み中の表示 */
+#busy {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+#busy[hidden] { display: none; }
+.busy-box {
+  background: var(--card);
+  border-radius: 10px;
+  padding: 24px 28px;
+  min-width: 260px;
+  max-width: 90vw;
+  text-align: center;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+}
+.busy-box p { margin: 12px 0 0; font-size: 14px; word-break: break-all; }
+.spinner {
+  width: 36px;
+  height: 36px;
+  margin: 0 auto;
+  border: 4px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#status td .muted { font-size: 12px; }

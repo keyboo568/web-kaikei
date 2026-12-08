@@ -28,24 +28,37 @@
   </section>
 
   <section id="main" hidden>
+    <h2>取り込み状況（いつまで取り込んだか）</h2>
+    <div id="status"></div>
+
     <h2>明細CSVの取り込み</h2>
     <div id="dropzone" tabindex="0">
       <p class="big">ここにCSVをドラッグ＆ドロップ</p>
-      <p class="muted">複数ファイルをまとめて落としてもOK</p>
+      <p class="muted">複数ファイルをまとめて落としてもOK。取り込む前に中身を確認できます</p>
       <button id="pick" type="button">ファイルを選ぶ</button>
       <input id="file-input" type="file" accept=".csv,.txt,.tsv,text/csv" multiple hidden>
     </div>
 
-    <div id="results"></div>
+    <div id="preview"></div>
 
-    <h2>受け取ったCSV</h2>
-    <p class="muted">保存先：GitHub <code id="import-dir"></code></p>
-    <div id="received"><p class="muted">読み込み中…</p></div>
+    <details id="received-box">
+      <summary>受け取ったCSVの原本 <span id="received-count" class="muted"></span></summary>
+      <div id="received"></div>
+    </details>
   </section>
 
   <p id="error" class="error" hidden></p>
 </main>
 
+<!-- 読み込み中の表示 -->
+<div id="busy" hidden>
+  <div class="busy-box">
+    <div class="spinner"></div>
+    <p id="busy-msg">読み込んでいます…</p>
+  </div>
+</div>
+
+<script src="formats.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
