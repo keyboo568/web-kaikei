@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -130,6 +130,12 @@ async function readBlobText(sha) {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+async function readBlobBytes(sha) {
+  const j = await gh('GET', repoBase(getConf()) + '/git/blobs/' + sha);
+  const bin = atob(String(j.content || '').replace(/\s/g, ''));
+  return Uint8Array.from(bin, (ch) => ch.charCodeAt(0)).buffer;
+}
+
 function encPath(p) {
   return p.split('/').map(encodeURIComponent).join('/');
 }
@@ -184,9 +190,14 @@ async function gitBlobSha(buf) {
 // stmts[年度] = { data: { fiscalYear, rows: [...] }, sha }
 let stmts = {};
 let tree = [];
+// 明細に直し終わった原本CSVの記録（statements/sources.json）: { files: { 原本のパス: { rows: 入った件数, at: 日時 } } }
+const SOURCES_PATH = STATEMENT_DIR + '/sources.json';
+let sources = { data: { files: {} }, sha: null };
 async function loadAll() {
   tree = await listTree();
   stmts = {};
+  const src = tree.find((t) => t.path === SOURCES_PATH);
+  sources = src ? { data: JSON.parse(await readBlobText(src.sha)), sha: src.sha } : { data: { files: {} }, sha: null };
   for (const t of tree) {
     const m = new RegExp('^' + STATEMENT_DIR + '/(\\d{4})\\.json$').exec(t.path);
     if (!m) continue;
@@ -272,6 +283,73 @@ function renderStatus() {
 }
 
 
+
+// 新しい明細を会計年度ごとのファイルに足し、原本を「明細に直し終わった」と記録する
+// add = { 年度: [行...] }, done = { 原本のパス: 入った件数 }
+async function saveRows(add, done, now) {
+  for (const fy of Object.keys(add).sort()) {
+    const cur = stmts[fy] || { data: { fiscalYear: Number(fy), rows: [] }, sha: null };
+    const data = { fiscalYear: Number(fy), rows: cur.data.rows.concat(add[fy]) };
+    data.rows.sort((a, b) => (a.account === b.account ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : (a.account < b.account ? -1 : 1)));
+    busyOn('明細を保存しています（' + fy + '年10月期）…');
+    await putFile(STATEMENT_DIR + '/' + fy + '.json', new TextEncoder().encode(JSON.stringify(data, null, 1)),
+      '明細を取り込み: ' + add[fy].length + '件', cur.sha);
+  }
+  const paths = Object.keys(done).filter((p) => p);
+  if (!paths.length) return;
+  const files = Object.assign({}, sources.data.files);
+  for (const p of paths) files[p] = { rows: done[p], at: now };
+  await putFile(SOURCES_PATH, new TextEncoder().encode(JSON.stringify({ files }, null, 1)),
+    '原本を明細に直した記録: ' + paths.length + '本', sources.sha);
+}
+
+// 置き場に原本はあるのに、まだ明細に直していないCSVを、開いたときに自動で明細にする
+// （取り込みは原本を受け取った日に済んでいるので、もう一度落としてもらう必要をなくす）
+async function catchUpRaw() {
+  const done = new Set(Object.keys(sources.data.files));
+  for (const r of allRows()) if (r.source) done.add(r.source);
+  const raws = tree.filter((t) => t.path.startsWith(IMPORT_DIR + '/') && ACCEPT_EXT.includes(ext(t.path)) && !done.has(t.path))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
+  if (!raws.length) return null;
+  const known = allRows();
+  const add = {}, doneNow = {}, failed = [];
+  let n = 0;
+  for (let i = 0; i < raws.length; i++) {
+    const t = raws[i];
+    const name = t.path.slice(t.path.lastIndexOf('/') + 1);
+    busyOn('前に受け取ったCSVを明細にしています（' + (i + 1) + '/' + raws.length + '）' + name);
+    const res = F.readFile(await readBlobBytes(t.sha));
+    if (res.error) { failed.push({ name, error: res.error }); continue; }
+    // 最終取込日は、原本を受け取った日（imports/<日付>/）にする
+    const day = (/^[^/]+\/(\d{4}-\d{2}-\d{2})\//.exec(t.path) || [])[1] || today();
+    const acc = res.account.id;
+    const cls = F.classify(res.rows, known.filter((r) => r.account === acc), res.format.dedupe);
+    for (const r of cls.fresh) {
+      const row = { id: crypto.randomUUID(), ...r, source: t.path, importedAt: day + 'T00:00:00.000Z', journalized: false, confirmed: true };
+      known.push(row);
+      const fy = String(F.fiscalYear(r.date));
+      (add[fy] = add[fy] || []).push(row);
+    }
+    doneNow[t.path] = cls.fresh.length;
+    n += cls.fresh.length;
+  }
+  if (Object.keys(doneNow).length) {
+    await saveRows(add, doneNow, new Date().toISOString());
+    await loadAll();
+  }
+  return { files: Object.keys(doneNow).length, rows: n, failed };
+}
+
+function catchUpMessage(r) {
+  if (!r) return '';
+  let h = '';
+  if (r.files) h += '<p class="ok done">前に受け取ったCSV ' + r.files + '本から、明細を ' + r.rows + '件 作りました。</p>';
+  if (r.failed.length) {
+    h += '<details class="file skip"><summary>明細にできなかったCSV ' + r.failed.length + '本</summary><table class="rows"><tbody>'
+      + r.failed.map((f) => '<tr><td class="name">' + esc(f.name) + '</td><td>' + esc(f.error) + '</td></tr>').join('') + '</tbody></table></details>';
+  }
+  return h;
+}
 
 // ---------- ドロップ → 読み込み → 取り込む前の確認 ----------
 let pending = null; // [{ file, buf, sha, res, cls }]
@@ -381,8 +459,9 @@ async function doImport() {
     }
     // 2) 新しい明細を会計年度ごとのファイルに足す
     busyOn('明細を保存しています…');
-    const add = {};
+    const add = {}, done = {};
     for (const it of items) {
+      done[it.rawPath] = it.cls.fresh.length;
       for (const r of it.cls.fresh) {
         const fy = String(F.fiscalYear(r.date));
         (add[fy] = add[fy] || []).push({
@@ -390,14 +469,7 @@ async function doImport() {
         });
       }
     }
-    for (const fy of Object.keys(add).sort()) {
-      const cur = stmts[fy] || { data: { fiscalYear: Number(fy), rows: [] }, sha: null };
-      const data = { fiscalYear: Number(fy), rows: cur.data.rows.concat(add[fy]) };
-      data.rows.sort((a, b) => (a.account === b.account ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : (a.account < b.account ? -1 : 1)));
-      const bytes = new TextEncoder().encode(JSON.stringify(data, null, 1));
-      busyOn('明細を保存しています（' + fy + '年10月期）…');
-      await putFile(STATEMENT_DIR + '/' + fy + '.json', bytes, '明細を取り込み: ' + add[fy].length + '件', cur.sha);
-    }
+    await saveRows(add, done, now);
     const n = Object.values(add).reduce((s, a) => s + a.length, 0);
     pending = null;
     $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。</p>';
@@ -526,7 +598,9 @@ async function enterMain() {
     busyOn('読み込んでいます…');
     await checkRepo();
     await loadAll();
+    const caught = await catchUpRaw();
     renderAll();
+    if (caught) $('preview').innerHTML = catchUpMessage(caught);
   } catch (e) {
     if (e instanceof AuthError) { onAuthError(e); return; }
     showError(e.message);
