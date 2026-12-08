@@ -200,3 +200,8 @@ details.acc .subs table { margin-bottom: 6px; }
 }
 #m-dialog .actions { display: flex; gap: 8px; margin-top: 12px; }
 #busy { z-index: 1000; }
+
+/* 取り込み状況：長く取り込んでいない口座 */
+#status tr.stale td { color: var(--ng); background: rgba(198, 40, 40, .06); }
+#status tr.warn td { color: var(--warn); background: rgba(154, 103, 0, .08); }
+#status td { white-space: nowrap; }

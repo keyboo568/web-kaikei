@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -232,41 +232,46 @@ function onAuthError(e) {
   showError(e.message + '。もう一度、鍵を入れてください。');
 }
 
-// ---------- 取り込み状況（いつまで取り込んだか） ----------
+// ---------- 取り込み状況（口座ごとに、最後に取り込んだ日） ----------
+const WARN_DAYS = 10;  // 最後に取り込んでからこの日数を過ぎたら黄色
+const STALE_DAYS = 30; // この日数を過ぎたら赤（一度も取り込んでいない口座も赤）
+
+function daysSince(iso) {
+  const d = new Date(iso.slice(0, 10) + 'T00:00:00');
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  return Math.round((t - d) / 86400000);
+}
+
 function renderStatus() {
   const rows = allRows();
+  let red = 0, yellow = 0;
   const html = F.ACCOUNTS.map((a) => {
     const mine = rows.filter((r) => r.account === a.id);
+    const kind = a.kind === 'card' ? 'クレカ' : '銀行';
+    const num = a.last4.length ? a.last4.map((n) => '…' + n).join('・') : '<span class="muted">未登録</span>';
+    const head = '<td>' + kind + '</td><td>' + esc(a.name) + '</td><td>' + num + '</td>';
     if (!mine.length) {
-      return '<tr><td>' + esc(a.name) + '</td><td class="muted">まだ</td><td></td><td></td><td></td></tr>';
+      red++;
+      return '<tr class="stale">' + head + '<td><b>取り込みなし</b></td><td></td></tr>';
     }
-    const lastDate = mine.reduce((m, r) => (r.date > m ? r.date : m), '');
-    const firstDate = mine.reduce((m, r) => (r.date < m ? r.date : m), '9999');
     const lastImport = mine.reduce((m, r) => (r.importedAt > m ? r.importedAt : m), '');
-    const lastPay = a.kind === 'card' ? mine.reduce((m, r) => (r.payDate && r.payDate > m ? r.payDate : m), '') : '';
-    return '<tr><td>' + esc(a.name) + '</td>'
-      + '<td><b>' + ymd(lastDate) + '</b> まで<div class="muted">' + ymd(firstDate) + ' から</div></td>'
-      + '<td class="num">' + mine.length + '件</td>'
-      + '<td>' + (lastPay ? ymd(lastPay) + ' 払い分' : (a.kind === 'card' ? '' : '－')) + '</td>'
-      + '<td class="muted">' + ymd(lastImport.slice(0, 10)) + '</td></tr>';
+    const lastDate = mine.reduce((m, r) => (r.date > m ? r.date : m), '');
+    const days = daysSince(lastImport);
+    const cls = days >= STALE_DAYS ? 'stale' : days >= WARN_DAYS ? 'warn' : '';
+    if (cls === 'stale') red++; else if (cls === 'warn') yellow++;
+    return '<tr' + (cls ? ' class="' + cls + '"' : '') + '>' + head
+      + '<td><b>' + ymd(lastImport.slice(0, 10)) + '</b> <span class="' + (cls ? '' : 'muted') + '">（' + (days === 0 ? '今日' : days + '日前') + '）</span></td>'
+      + '<td>' + ymd(lastDate) + ' まで</td></tr>';
   }).join('');
-  $('status').innerHTML = '<table><thead><tr><th>銀行・カード</th><th>明細の日付</th><th>件数</th><th>確定した請求</th><th>最後に取り込んだ日</th></tr></thead><tbody>'
+  const msg = [];
+  if (red) msg.push('<span class="ng">' + STALE_DAYS + '日以上取り込んでいない口座・カードが ' + red + ' 件（赤い行）</span>');
+  if (yellow) msg.push('<span class="skip">' + WARN_DAYS + '日以上取り込んでいない口座・カードが ' + yellow + ' 件（黄色い行）</span>');
+  $('status').innerHTML = '<p>' + (msg.length ? msg.join('<br>') : '<span class="ok">どの口座・カードも ' + WARN_DAYS + '日以内に取り込んでいます</span>') + '</p>'
+    + '<table><thead><tr><th>種類</th><th>口座名</th><th>口座番号（末尾）</th><th>最終取込日</th><th>明細の日付</th></tr></thead><tbody>'
     + html + '</tbody></table>';
 }
 
-function renderReceived() {
-  const files = tree.filter((t) => t.path.startsWith(IMPORT_DIR + '/'));
-  $('received-count').textContent = files.length + '件';
-  if (!files.length) { $('received').innerHTML = '<p class="muted">まだありません</p>'; return; }
-  files.sort((a, b) => (b.path > a.path ? 1 : -1));
-  $('received').innerHTML = '<table><thead><tr><th>受け取った日</th><th>ファイル</th><th>大きさ</th></tr></thead><tbody>'
-    + files.map((f) => {
-      const rel = f.path.slice(IMPORT_DIR.length + 1);
-      const i = rel.indexOf('/');
-      return '<tr><td>' + esc(i > 0 ? rel.slice(0, i) : '') + '</td><td class="name">' + esc(i > 0 ? rel.slice(i + 1) : rel)
-        + '</td><td class="num">' + fmtSize(f.size || 0) + '</td></tr>';
-    }).join('') + '</tbody></table>';
-}
+
 
 // ---------- ドロップ → 読み込み → 取り込む前の確認 ----------
 let pending = null; // [{ file, buf, sha, res, cls }]
@@ -327,7 +332,7 @@ function renderPreview() {
   const items = pending || [];
   let totalNew = 0;
   const blocks = items.map((it) => {
-    const head = '<div class="file-head"><b>' + esc(it.file.name) + '</b> <span class="muted">' + fmtSize(it.file.size) + '</span></div>';
+    const head = '<div class="file-head"><b>' + esc(it.file.name) + '</b></div>';
     if (it.error) return '<div class="file skip">' + head + '<p>' + esc(it.error) + '</p></div>';
     const r = it.res, c = it.cls, acc = r.account;
     totalNew += c.fresh.length;
@@ -470,7 +475,6 @@ function renderList() {
 
 function renderAll() {
   renderStatus();
-  renderReceived();
   renderListFilters();
   renderList();
   renderMaster();
