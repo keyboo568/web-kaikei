@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=0.4.0">
 </head>
 <body>
 <header>
@@ -28,6 +28,12 @@
   </section>
 
   <section id="main" hidden>
+    <nav id="tabs">
+      <button type="button" data-tab="import" class="on">取り込み</button>
+      <button type="button" data-tab="list">明細一覧</button>
+    </nav>
+
+    <div id="tab-import">
     <h2>取り込み状況（いつまで取り込んだか）</h2>
     <div id="status"></div>
 
@@ -45,6 +51,22 @@
       <summary>受け取ったCSVの原本 <span id="received-count" class="muted"></span></summary>
       <div id="received"></div>
     </details>
+    </div>
+
+    <!-- 明細一覧（未仕訳リスト） -->
+    <div id="tab-list" hidden>
+      <div id="list-filter" class="filter">
+        <label>銀行・カード <select id="f-account"></select></label>
+        <label>月 <select id="f-month"></select></label>
+        <label>表示 <select id="f-state">
+          <option value="todo">未仕訳だけ</option>
+          <option value="done">仕訳済みだけ</option>
+          <option value="all">すべて</option>
+        </select></label>
+      </div>
+      <p id="list-summary" class="muted"></p>
+      <div id="list"></div>
+    </div>
   </section>
 
   <p id="error" class="error" hidden></p>
@@ -58,7 +80,7 @@
   </div>
 </div>
 
-<script src="formats.js"></script>
-<script src="app.js"></script>
+<script src="formats.js?v=0.4.0"></script>
+<script src="app.js?v=0.4.0"></script>
 </body>
 </html>

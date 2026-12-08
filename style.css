@@ -89,7 +89,6 @@ td.name { word-break: break-all; }
 .ok { color: var(--ok); }
 .skip { color: var(--warn); }
 .ng { color: var(--ng); }
-.ng { color: var(--ng); }
 
 /* 取り込む前の確認 */
 #preview .file {
@@ -142,3 +141,28 @@ td.name { word-break: break-all; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 #status td .muted { font-size: 12px; }
+
+/* タブ（取り込み／明細一覧） */
+#tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 4px 0 8px; }
+#tabs button {
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: none;
+  color: var(--muted);
+  margin-bottom: -1px;
+}
+#tabs button.on { border-color: var(--line); background: var(--card); color: var(--fg); font-weight: 600; }
+
+/* 明細一覧 */
+.filter { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0 8px; font-size: 14px; }
+.filter select {
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg);
+}
+#list table.rows { font-size: 13px; }
+#list td:first-child, #list td:nth-child(2), #list td:last-child { white-space: nowrap; }

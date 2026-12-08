@@ -1,9 +1,9 @@
 'use strict';
-// WEB会計 — 明細CSVの取り込み
+// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -397,14 +397,94 @@ async function doImport() {
     $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。</p>';
     busyOn('一覧を更新しています…');
     await loadAll();
-    renderStatus();
-    renderReceived();
+    renderAll();
   } catch (e) {
     if (e instanceof AuthError) { onAuthError(e); return; }
     showError('取り込めませんでした：' + e.message);
   } finally {
     busyOff();
   }
+}
+
+// ---------- 明細一覧（未仕訳リスト） ----------
+// 取り込んだ明細を、銀行・カード／月／未仕訳かどうかで絞って見る（見るだけ。仕訳は次の段で）
+const listFilter = { account: '', month: '', state: 'todo' };
+
+function renderListFilters() {
+  const rows = allRows();
+  const accIds = new Set(rows.map((r) => r.account));
+  const accOpts = ['<option value="">すべて</option>']
+    .concat(F.ACCOUNTS.filter((a) => accIds.has(a.id)).map((a) => '<option value="' + a.id + '">' + esc(a.name) + '</option>'));
+  $('f-account').innerHTML = accOpts.join('');
+  if (listFilter.account && !accIds.has(listFilter.account)) listFilter.account = '';
+  $('f-account').value = listFilter.account;
+
+  const months = [...new Set(rows.map((r) => r.date.slice(0, 7)))].sort().reverse();
+  $('f-month').innerHTML = ['<option value="">すべて</option>']
+    .concat(months.map((m) => '<option value="' + m + '">' + m.replace('-', '年') + '月</option>')).join('');
+  if (listFilter.month && !months.includes(listFilter.month)) listFilter.month = '';
+  $('f-month').value = listFilter.month;
+  $('f-state').value = listFilter.state;
+}
+
+function renderList() {
+  const all = allRows();
+  const rows = all.filter((r) => (!listFilter.account || r.account === listFilter.account)
+    && (!listFilter.month || r.date.slice(0, 7) === listFilter.month)
+    && (listFilter.state === 'all' || (listFilter.state === 'todo' ? !r.journalized : r.journalized)));
+  // 日付の古い順（処理する順）。同じ日は銀行・カードの並び順
+  const order = new Map(F.ACCOUNTS.map((a, i) => [a.id, i]));
+  rows.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (order.get(a.account) - order.get(b.account))));
+
+  // お金の向き：銀行は＋が入金。カードは＋が利用（出ていく）、−が返金（戻る）
+  const flow = (r) => {
+    const acc = F.accountById(r.account);
+    const out = acc && acc.kind === 'card' ? r.amount : -r.amount;
+    return out > 0 ? { inn: null, out } : { inn: -out, out: null };
+  };
+  let sumIn = 0, sumOut = 0;
+  for (const r of rows) { const f = flow(r); sumIn += f.inn || 0; sumOut += f.out || 0; }
+  const todoAll = all.filter((r) => !r.journalized).length;
+  $('list-summary').innerHTML = rows.length + '件　入金 ' + yen(sumIn) + '円　出金・カード利用 ' + yen(sumOut) + '円'
+    + '<br>未仕訳は全部で ' + todoAll + '件';
+
+  if (!rows.length) {
+    $('list').innerHTML = '<p class="muted">' + (all.length ? '条件に合う明細はありません' : 'まだ明細を取り込んでいません') + '</p>';
+    return;
+  }
+  $('list').innerHTML = '<table class="rows"><thead><tr><th>日付</th><th>銀行・カード</th><th>摘要・利用先</th>'
+    + '<th class="num">入金</th><th class="num">出金</th><th class="num">残高</th><th>状態</th></tr></thead><tbody>'
+    + rows.map((r) => {
+      const acc = F.accountById(r.account);
+      const f = flow(r);
+      const sub = [r.kind, r.partner, r.memo].filter(Boolean).map((x) => '<div class="muted">' + esc(x) + '</div>').join('');
+      const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
+        + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '');
+      return '<tr><td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
+        + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
+        + '<td class="num muted">' + yen(r.balance) + '</td>'
+        + '<td>' + (r.journalized ? '<span class="ok">仕訳済み</span>' : '<span class="skip">未仕訳</span>') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+function renderAll() {
+  renderStatus();
+  renderReceived();
+  renderListFilters();
+  renderList();
+}
+
+// ---------- タブ（取り込み／明細一覧） ----------
+function showTab(name) {
+  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+  $('tab-import').hidden = name !== 'import';
+  $('tab-list').hidden = name !== 'list';
+}
+function setupTabs() {
+  for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
+  $('f-account').addEventListener('change', (e) => { listFilter.account = e.target.value; renderList(); });
+  $('f-month').addEventListener('change', (e) => { listFilter.month = e.target.value; renderList(); });
+  $('f-state').addEventListener('change', (e) => { listFilter.state = e.target.value; renderList(); });
 }
 
 // ---------- ドラッグ＆ドロップ ----------
@@ -414,7 +494,7 @@ function setupDrop() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     e.preventDefault();
-    if (!$('main').hidden) handleFiles(e.dataTransfer.files);
+    if (!$('main').hidden) { showTab('import'); handleFiles(e.dataTransfer.files); }
   });
   let depth = 0;
   dz.addEventListener('dragenter', () => { depth++; dz.classList.add('over'); });
@@ -439,8 +519,7 @@ async function enterMain() {
     busyOn('読み込んでいます…');
     await checkRepo();
     await loadAll();
-    renderStatus();
-    renderReceived();
+    renderAll();
   } catch (e) {
     if (e instanceof AuthError) { onAuthError(e); return; }
     showError(e.message);
@@ -452,6 +531,7 @@ async function enterMain() {
 function init() {
   $('version').textContent = 'v' + VERSION;
   setupDrop();
+  setupTabs();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
