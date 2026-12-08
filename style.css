@@ -205,3 +205,53 @@ details.acc .subs table { margin-bottom: 6px; }
 #status tr.stale td { color: var(--ng); background: rgba(198, 40, 40, .06); }
 #status tr.warn td { color: var(--warn); background: rgba(154, 103, 0, .08); }
 #status td { white-space: nowrap; }
+
+/* v0.6.0 仕訳の入力と確定 */
+main { max-width: 1180px; }
+button.small { font-size: 12px; padding: 2px 8px; margin: 0 2px 2px 0; }
+button.danger { color: var(--ng); border-color: var(--ng); margin-left: auto; }
+#list td.cand { font-size: 12px; min-width: 150px; }
+#list td.ops { white-space: nowrap; }
+.tag.rule { color: var(--accent); border-color: var(--accent); margin: 0 0 2px; display: inline-block; }
+.tag.past { color: var(--ok); border-color: var(--ok); margin: 0 0 2px; display: inline-block; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 8px; font-size: 14px; }
+.bulk button:disabled { opacity: .5; cursor: default; }
+#list-msg:empty, #jl-msg:empty { display: none; }
+#j-dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); padding: 16px 20px; width: min(1240px, 97vw); }
+#j-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+#j-dialog h2 { margin: 0 0 8px; }
+.j-stmt { margin: 4px 0; font-size: 14px; }
+.j-date { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 6px 0; }
+.j-scroll { overflow-x: auto; }
+.j-table { font-size: 13px; min-width: 1060px; }
+.j-table td { padding: 3px 3px; }
+.j-table input, .j-table select, .j-date input, #j-rule input, #j-rule select {
+  font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--fg); width: 100%;
+}
+.j-table td:nth-child(1) { width: 64px; }
+.j-table td:nth-child(2) { width: 140px; }
+.j-table td:nth-child(3) { width: 140px; }
+.j-table td:nth-child(4) { width: 130px; }
+.j-table td:nth-child(5) { width: 150px; }
+.j-table td:nth-child(6) { width: 110px; }
+.j-table td:nth-child(7) { width: 72px; }
+.j-table td:nth-child(8) { width: 96px; }
+.j-table td:nth-child(8) input { text-align: right; }
+.j-table td:last-child { width: 36px; }
+.j-table tr.money td { background: rgba(0, 97, 254, .05); }
+.j-table input:disabled, .j-table select:disabled { color: var(--fg); opacity: .8; }
+.j-table input.bad { border-color: var(--ng); background: rgba(198, 40, 40, .08); }
+.j-foot { display: flex; gap: 16px; align-items: center; margin: 6px 0; font-size: 14px; }
+#j-rule { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
+#j-rule .check { display: flex; gap: 6px; align-items: center; }
+#j-rule .check input { width: auto; }
+.r-grid { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+.r-grid label { display: flex; gap: 6px; align-items: center; }
+.r-grid #r-text { width: 260px; }
+.r-grid select { width: auto; }
+#j-rule p.muted { margin: 8px 0 2px; }
+.r-amt { width: auto; font-size: 13px; }
+.r-amt select { width: auto; }
+#j-dialog .actions { display: flex; gap: 8px; margin-top: 12px; }
+.j-date input { width: auto; }
+.j-date, .r-grid label { white-space: nowrap; }

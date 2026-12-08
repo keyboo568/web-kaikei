@@ -58,7 +58,9 @@ function renderMaster() {
   const btn = (act, id, label) => '<button type="button" class="link" data-act="' + act + '" data-id="' + esc(id) + '">' + label + '</button>';
   let html = '';
 
-  if (mState.kind === 'accounts') {
+  if (mState.kind === 'links') {
+    html += linksHtml();
+  } else if (mState.kind === 'accounts') {
     const accs = mList('accounts');
     html += '<div class="m-actions">' + btn('add-account', '', '＋ 科目を足す') + '</div>';
     for (const [group, cats] of CATS) {
@@ -304,6 +306,7 @@ function setupMaster() {
       'add-partner': () => editPartner(null), 'edit-partner': () => editPartner(id),
       'add-department': () => editDepartment(null), 'edit-department': () => editDepartment(id),
       'add-tax': () => editTax(null), 'edit-tax': () => editTax(id),
+      'edit-link': () => editLink(id),
     }[b.dataset.act];
     if (act) act();
   });

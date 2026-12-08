@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.5.2">
+<link rel="stylesheet" href="style.css?v=0.6.0">
 </head>
 <body>
 <header>
@@ -31,6 +31,7 @@
     <nav id="tabs">
       <button type="button" data-tab="import" class="on">取り込み</button>
       <button type="button" data-tab="list">明細一覧</button>
+      <button type="button" data-tab="journal">仕訳</button>
       <button type="button" data-tab="master">マスタ</button>
     </nav>
 
@@ -62,7 +63,20 @@
         </select></label>
       </div>
       <p id="list-summary" class="muted"></p>
+      <p id="list-msg"></p>
+      <div id="list-bulk"></div>
       <div id="list"></div>
+    </div>
+
+    <!-- 仕訳（確定した仕訳の一覧・手で入れる） -->
+    <div id="tab-journal" hidden>
+      <div class="filter">
+        <label>月 <select id="jf-month"></select></label>
+        <button type="button" id="j-new" class="primary">＋ 仕訳を手で入れる</button>
+      </div>
+      <p id="jl-summary" class="muted"></p>
+      <p id="jl-msg"></p>
+      <div id="journals"></div>
     </div>
 
     <!-- マスタ（勘定科目・小科目・取引先・部門・税区分） -->
@@ -72,6 +86,7 @@
         <button type="button" data-m="partners">取引先</button>
         <button type="button" data-m="departments">部門</button>
         <button type="button" data-m="taxes">税区分</button>
+        <button type="button" data-m="links">口座と科目</button>
       </nav>
       <div class="filter">
         <label>さがす <input id="m-q" type="search" autocomplete="off"></label>
@@ -97,6 +112,32 @@
   </form>
 </dialog>
 
+<!-- 仕訳を入れる・直す小窓 -->
+<dialog id="j-dialog">
+  <form id="j-form">
+    <h2 id="j-title"></h2>
+    <div id="j-head"></div>
+    <label class="j-date">日付 <input id="j-date" type="date"></label>
+    <div class="j-scroll">
+      <table class="j-table">
+        <thead><tr><th></th><th>科目</th><th>小科目</th><th>取引先</th><th>部門</th><th>税区分</th><th>事業区分</th><th>金額</th><th>摘要</th><th></th></tr></thead>
+        <tbody id="j-lines"></tbody>
+      </table>
+    </div>
+    <div class="j-foot"><button type="button" id="j-add" class="link">＋ 行を足す</button><span id="j-totals"></span></div>
+    <div id="j-rule" hidden></div>
+    <p id="j-error" class="error"></p>
+    <div class="actions">
+      <button type="submit" class="primary">確定して保存</button>
+      <button type="button" id="j-cancel">やめる</button>
+      <button type="button" id="j-delete" class="danger" hidden>この仕訳を消す</button>
+    </div>
+  </form>
+  <datalist id="dl-acc"></datalist>
+  <datalist id="dl-partner"></datalist>
+  <datalist id="dl-dept"></datalist>
+</dialog>
+
 <!-- 読み込み中の表示 -->
 <div id="busy" hidden>
   <div class="busy-box">
@@ -105,8 +146,9 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.5.2"></script>
-<script src="master.js?v=0.5.2"></script>
-<script src="app.js?v=0.5.2"></script>
+<script src="formats.js?v=0.6.0"></script>
+<script src="master.js?v=0.6.0"></script>
+<script src="journal.js?v=0.6.0"></script>
+<script src="app.js?v=0.6.0"></script>
 </body>
 </html>

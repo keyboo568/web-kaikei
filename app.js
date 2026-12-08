@@ -1,9 +1,9 @@
 'use strict';
-// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）・マスタ（master.js）
+// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）・マスタ（master.js）・仕訳の入力と確定（journal.js）
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.5.2';
+const VERSION = '0.6.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -205,6 +205,7 @@ async function loadAll() {
     stmts[m[1]] = { data, sha: t.sha };
   }
   await loadMasters(tree);
+  await loadJournalData(tree);
 }
 function allRows() {
   return Object.values(stmts).flatMap((s) => s.data.rows || []);
@@ -485,7 +486,7 @@ async function doImport() {
 }
 
 // ---------- 明細一覧（未仕訳リスト） ----------
-// 取り込んだ明細を、銀行・カード／月／未仕訳かどうかで絞って見る（見るだけ。仕訳は次の段で）
+// 取り込んだ明細を、銀行・カード／月／未仕訳かどうかで絞って見る。候補を付け、確定・まとめて確定ができる（journal.js）
 const listFilter = { account: '', month: '', state: 'todo' };
 
 function renderListFilters() {
@@ -526,22 +527,27 @@ function renderList() {
   $('list-summary').innerHTML = rows.length + '件　入金 ' + yen(sumIn) + '円　出金・カード利用 ' + yen(sumOut) + '円'
     + '<br>未仕訳は全部で ' + todoAll + '件';
 
+  // 候補（ルール・前の仕訳）を作る（journal.js）
+  const ready = prepareDrafts(rows);
+  $('list-bulk').innerHTML = bulkBar(ready);
+
   if (!rows.length) {
     $('list').innerHTML = '<p class="muted">' + (all.length ? '条件に合う明細はありません' : 'まだ明細を取り込んでいません') + '</p>';
     return;
   }
-  $('list').innerHTML = '<table class="rows"><thead><tr><th>日付</th><th>銀行・カード</th><th>摘要・利用先</th>'
-    + '<th class="num">入金</th><th class="num">出金</th><th class="num">残高</th><th>状態</th></tr></thead><tbody>'
+  $('list').innerHTML = '<table class="rows"><thead><tr><th></th><th>日付</th><th>銀行・カード</th><th>摘要・利用先</th>'
+    + '<th class="num">入金</th><th class="num">出金</th><th class="num">残高</th><th>状態</th><th>候補・仕訳</th><th></th></tr></thead><tbody>'
     + rows.map((r) => {
       const acc = F.accountById(r.account);
       const f = flow(r);
       const sub = [r.kind, r.partner, r.memo].filter(Boolean).map((x) => '<div class="muted">' + esc(x) + '</div>').join('');
       const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
         + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '');
-      return '<tr><td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
+      return '<tr>' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
         + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
         + '<td class="num muted">' + yen(r.balance) + '</td>'
-        + '<td>' + (r.journalized ? '<span class="ok">仕訳済み</span>' : '<span class="skip">未仕訳</span>') + '</td></tr>';
+        + '<td>' + (r.journalized ? '<span class="ok">仕訳済み</span>' : '<span class="skip">未仕訳</span>') + '</td>'
+        + '<td class="cand">' + candCell(r) + '</td><td class="ops">' + opsCell(r) + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
 
@@ -549,19 +555,21 @@ function renderAll() {
   renderStatus();
   renderListFilters();
   renderList();
+  renderJournals();
   renderMaster();
 }
 
-// ---------- タブ（取り込み／明細一覧／マスタ） ----------
+// ---------- タブ（取り込み／明細一覧／仕訳／マスタ） ----------
 function showTab(name) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   $('tab-import').hidden = name !== 'import';
   $('tab-list').hidden = name !== 'list';
+  $('tab-journal').hidden = name !== 'journal';
   $('tab-master').hidden = name !== 'master';
 }
 function setupTabs() {
   for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
-  $('f-account').addEventListener('change', (e) => { listFilter.account = e.target.value; renderList(); });
+  $('f-account').addEventListener('change', (e) => { listFilter.account = e.target.value; $('list-msg').innerHTML = ''; renderList(); });
   $('f-month').addEventListener('change', (e) => { listFilter.month = e.target.value; renderList(); });
   $('f-state').addEventListener('change', (e) => { listFilter.state = e.target.value; renderList(); });
 }
@@ -614,6 +622,7 @@ function init() {
   setupDrop();
   setupTabs();
   setupMaster();
+  setupJournal();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
