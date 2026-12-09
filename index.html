@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.7.0">
+<link rel="stylesheet" href="style.css?v=0.7.1">
 </head>
 <body>
 <header>
@@ -81,8 +81,12 @@
         <button type="button" data-part="pl" class="on">損益（PL）</button>
         <button type="button" data-part="bs">貸借（BS）</button>
       </nav>
+      <nav id="r-kind" class="subtabs">
+        <button type="button" data-kind="tb" class="on">試算表</button>
+        <button type="button" data-kind="month">月次推移</button>
+        <button type="button" data-kind="year">年度推移</button>
+      </nav>
       <div class="filter">
-        <label>表 <select id="r-kind"><option value="tb">試算表</option><option value="month">月次推移</option><option value="year">年度推移</option></select></label>
         <label>年度 <select id="r-fy"></select></label>
         <label>部門 <select id="r-dept"></select></label>
       </div>
@@ -157,10 +161,10 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.7.0"></script>
-<script src="master.js?v=0.7.0"></script>
-<script src="journal.js?v=0.7.0"></script>
-<script src="reports.js?v=0.7.0"></script>
-<script src="app.js?v=0.7.0"></script>
+<script src="formats.js?v=0.7.1"></script>
+<script src="master.js?v=0.7.1"></script>
+<script src="journal.js?v=0.7.1"></script>
+<script src="reports.js?v=0.7.1"></script>
+<script src="app.js?v=0.7.1"></script>
 </body>
 </html>

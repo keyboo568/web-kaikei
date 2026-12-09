@@ -218,6 +218,7 @@ function renderReport() {
       return '<option value="' + esc(d.id) + '"' + (rState.dept === d.id ? ' selected' : '') + '>' + (d.parent ? '　' : '') + esc(d.name) + (hasKids ? '（下の部門もふくむ）' : '') + '</option>';
     }).join('');
   for (const b of document.querySelectorAll('#r-part button')) b.classList.toggle('on', b.dataset.part === rState.part);
+  for (const b of document.querySelectorAll('#r-kind button')) b.classList.toggle('on', b.dataset.kind === rState.kind);
 
   const kind = rState.kind, isBs = rState.part === 'bs';
   const fys = kind === 'year' ? years : [rState.fy];
@@ -274,7 +275,7 @@ function renderReport() {
 }
 
 function setupReport() {
-  $('r-kind').addEventListener('change', (e) => { rState.kind = e.target.value; renderReport(); });
+  for (const b of document.querySelectorAll('#r-kind button')) b.addEventListener('click', () => { rState.kind = b.dataset.kind; renderReport(); });
   $('r-fy').addEventListener('change', (e) => { rState.fy = Number(e.target.value); renderReport(); });
   $('r-dept').addEventListener('change', (e) => { rState.dept = e.target.value; renderReport(); });
   for (const b of document.querySelectorAll('#r-part button')) b.addEventListener('click', () => { rState.part = b.dataset.part; renderReport(); });
