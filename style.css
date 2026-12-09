@@ -366,7 +366,7 @@ body.report-on main { max-width: none; }
 .a-chart svg .s1 { stroke: var(--s1); fill: var(--s1); }
 .a-chart svg .s2 { stroke: var(--s2); fill: var(--s2); }
 .a-chart svg .ln { fill: none; }
-.a-chart svg circle.s1, .a-chart svg circle.s2 { stroke: var(--card); stroke-width: 2; }
+.a-chart svg circle { stroke: var(--card); stroke-width: 2; }
 .a-chart svg .hit:hover { fill: rgba(0, 97, 254, .08); }
 .legend { display: flex; gap: 14px; font-size: 12px; margin: 2px 0 4px; }
 .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
@@ -387,3 +387,18 @@ body.report-on main { max-width: none; }
 .a-chart .a-scroll svg { width: auto; max-width: none; }
 .a-chart svg .band { fill: rgba(0, 97, 254, .06); }
 .a-chart svg.a-axis { width: auto; }
+/* v0.10.2 部門別の移動年計（色は部門マスタの順。8色まで） */
+:root { --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; --c5: #ee7fac; --c6: #008a17; --c7: #6a4ce2; --c8: #ec4647; }
+@media (prefers-color-scheme: dark) { :root { --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263; } }
+.a-chart svg .c1 { stroke: var(--c1); fill: var(--c1); } .legend i.c1 { background: var(--c1); }
+.a-chart svg .c2 { stroke: var(--c2); fill: var(--c2); } .legend i.c2 { background: var(--c2); }
+.a-chart svg .c3 { stroke: var(--c3); fill: var(--c3); } .legend i.c3 { background: var(--c3); }
+.a-chart svg .c4 { stroke: var(--c4); fill: var(--c4); } .legend i.c4 { background: var(--c4); }
+.a-chart svg .c5 { stroke: var(--c5); fill: var(--c5); } .legend i.c5 { background: var(--c5); }
+.a-chart svg .c6 { stroke: var(--c6); fill: var(--c6); } .legend i.c6 { background: var(--c6); }
+.a-chart svg .c7 { stroke: var(--c7); fill: var(--c7); } .legend i.c7 { background: var(--c7); }
+.a-chart svg .c8 { stroke: var(--c8); fill: var(--c8); } .legend i.c8 { background: var(--c8); }
+.legend { flex-wrap: wrap; }
+.a-col { flex: 1 1 520px; max-width: 760px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.a-col .a-chart { flex: none; max-width: none; }
+.a-chart svg path.ln { fill: none; }
