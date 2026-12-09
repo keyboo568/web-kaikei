@@ -402,3 +402,8 @@ body.report-on main { max-width: none; }
 .a-col { flex: 1 1 520px; max-width: 760px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .a-col .a-chart { flex: none; max-width: none; }
 .a-chart svg path.ln { fill: none; }
+/* v0.10.6 年間計の推移 */
+.a-chart svg .part { opacity: .45; }
+.ytable small { font-size: 11px; }
+.ytable small.up { color: var(--ok); }
+.ytable small.down { color: var(--ng); }

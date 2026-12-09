@@ -188,19 +188,7 @@ function trendTable(tr) {
     + '</tbody></table></div>';
 }
 
-// 小さな折れ線（部門の表の「動き」）
-function spark(tr) {
-  const v = tr.map((p) => p.mat);
-  const ok = v.filter((x) => x != null);
-  if (ok.length < 2) return '';
-  // 小さな動きが大きく見えないよう、縦の幅は少なくとも金額の3割にする
-  const mid = (Math.min(...ok) + Math.max(...ok)) / 2, half = Math.max((Math.max(...ok) - Math.min(...ok)) / 2, Math.abs(mid) * 0.15);
-  const lo = mid - half, hi = mid + half, W = 96, H = 22;
-  const pts = v.map((x, i) => (x == null ? null : (i * (W - 4)) / 11 + 2 + ',' + (H - 3 - ((x - lo) * (H - 6)) / (hi - lo || 1)).toFixed(1))).filter(Boolean);
-  return '<svg width="' + W + '" height="' + H + '" aria-hidden="true"><polyline points="' + pts.join(' ') + '"/></svg>';
-}
-
-// 部門別の表：直近12か月・前の12か月・増減・増減率・移動年計の動き。親の部門は下の部門の合計、大きい順
+// 部門別の表：直近12か月・前の12か月・増減・増減率（「移動年計の動き」の小さな折れ線は v0.10.6 でやめた）。親の部門は下の部門の合計、大きい順
 function deptTable(data, end) {
   const deps = mList('departments');
   const tops = deps.filter((d) => !d.parent);
@@ -208,7 +196,7 @@ function deptTable(data, end) {
     const tr = trendOf(data, salesOf(data, id), end), last = tr[11];
     if (!last.mat && !last.pmat) return null;
     return {
-      mat: last.mat || 0, html: '<tr class="tap ' + cls + (aState.dept === id ? ' on' : '') + '" data-dept="' + esc(id) + '"><td class="rname">' + esc(name) + '</td><td>' + spark(tr) + '</td>'
+      mat: last.mat || 0, html: '<tr class="tap ' + cls + (aState.dept === id ? ' on' : '') + '" data-dept="' + esc(id) + '"><td class="rname">' + esc(name) + '</td>'
         + '<td class="num">' + yen(last.mat) + '</td><td class="num">' + yen(last.pmat) + '</td>'
         + '<td class="num' + upDown(last.mat == null || last.pmat == null ? null : last.mat - last.pmat) + '">' + diffText(last.mat, last.pmat) + '</td>'
         + '<td class="num' + upDown(rate(last.mat, last.pmat)) + '">' + rateText(rate(last.mat, last.pmat)) + '</td></tr>',
@@ -221,8 +209,57 @@ function deptTable(data, end) {
   blocks.sort((a, b) => b.mat - a.mat);
   const all = line('', '全部門', 'parent');
   return '<h3>部門別（' + ymText(end) + 'までの12か月）</h3><p class="muted">上の段の部門ごとです（下の部門の分もふくめた合計）。行を押すと、上の図と表がその部門になります。物件ごとは上の「部門」で選べます。</p>'
-    + '<div class="r-scroll"><table class="rtable atable"><thead><tr><th class="rname">部門</th><th>移動年計の動き</th><th class="num">直近12か月</th><th class="num">前の12か月</th><th class="num">増減</th><th class="num">増減率</th></tr></thead><tbody>'
+    + '<div class="r-scroll"><table class="rtable atable"><thead><tr><th class="rname">部門</th><th class="num">直近12か月</th><th class="num">前の12か月</th><th class="num">増減</th><th class="num">増減率</th></tr></thead><tbody>'
     + (all ? all.html : '') + blocks.map((b) => b.html).join('') + '</tbody></table></div>';
+}
+
+// 年間計の推移（v0.10.6）：期（11月〜10月）ごとの売上合計。棒は全部門、表は全部門と上の段の部門ごと・部門なし
+// 終わっていない期は「途中」として、入っている月の数を出す。前の期との増減率は、終わった期どうしだけ出す
+function yearSection(data) {
+  const now = today().slice(0, 7);
+  const months = (fy) => Array.from({ length: 12 }, (_, k) => addMonth((fy - 1) + '-11', k));
+  const sum = (mm, fy) => months(fy).reduce((t, m) => t + (mm.get(m) || 0), 0);
+  const all = salesOf(data, '');
+  const fys = reportYears().filter((fy) => months(fy).some((m) => all.get(m)));
+  if (!fys.length) return '';
+  const info = fys.map((fy) => { const done = months(fy).filter((m) => m <= now).length; return { fy, part: done < 12, done }; });
+  const head = (x) => x.fy + '年10月期' + (x.part ? '（途中・' + x.done + 'か月）' : '');
+  // 棒グラフ（全部門。縦の目盛りは0から）
+  const W = 720, H = 230, L = 64, R = 12, T = 22, B = 28;
+  const vals = info.map((x) => sum(all, x.fy));
+  const ticks = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals));
+  const lo = ticks[0], hi = ticks[ticks.length - 1];
+  const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo || 1);
+  const band = (W - L - R) / info.length, bw = Math.min(48, band * 0.6);
+  let g = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="期ごとの売上合計">';
+  for (const t of ticks) g += '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(t) + '" y2="' + y(t) + '"/><text x="' + (L - 6) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + man(t) + '</text>';
+  info.forEach((x, i) => {
+    const v = vals[i], c = L + band * i + band / 2, x0 = c - bw / 2, y0 = y(0), top = y(Math.max(v, 0)), r = Math.min(4, Math.abs(y(v) - y0) / 2, bw / 2);
+    const cls = 's1' + (x.part ? ' part' : '');
+    // 先だけ角を丸める（根元は0の線にそろえる）
+    if (v > 0) g += '<path class="' + cls + '" d="M' + x0 + ' ' + y0 + 'V' + (top + r) + 'Q' + x0 + ' ' + top + ' ' + (x0 + r) + ' ' + top + 'H' + (x0 + bw - r) + 'Q' + (x0 + bw) + ' ' + top + ' ' + (x0 + bw) + ' ' + (top + r) + 'V' + y0 + 'Z"/>';
+    else if (v < 0) g += '<rect class="' + cls + '" x="' + x0 + '" y="' + y0 + '" width="' + bw + '" height="' + (y(v) - y0) + '"/>';
+    g += '<text class="lbl" x="' + c + '" y="' + (Math.min(y(v), y0) - 6) + '" text-anchor="middle">' + man(v) + (x.part ? '（途中）' : '') + '</text>';
+    g += '<text x="' + c + '" y="' + (H - 8) + '" text-anchor="middle">' + (info.length > 8 ? String(x.fy).slice(2) + '/10期' : x.fy + '年10月期') + '</text>';
+    g += '<rect class="hit" x="' + (c - band / 2) + '" y="' + T + '" width="' + band + '" height="' + (H - T - B) + '" fill="transparent"><title>' + esc(head(x) + '\n' + yen(v) + '円') + '</title></rect>';
+  });
+  g += '</svg>';
+  // 表：行＝全部門・上の段の部門（売上のあるものだけ、部門マスタの順）・部門なし、列＝期
+  const list = [{ id: '', name: '全部門', cls: 'parent' }].concat(
+    mList('departments').filter((d) => !d.parent).map((d) => ({ id: d.id, name: d.name, cls: '' })),
+    [{ id: '__none', name: '部門なし', cls: '' }]);
+  const rows = list.map((d) => {
+    const mm = d.id === '' ? all : salesOf(data, d.id);
+    const v = info.map((x) => sum(mm, x.fy));
+    if (!v.some((n) => n)) return '';
+    return '<tr class="' + d.cls + '"><td class="rname">' + esc(d.name) + '</td>' + info.map((x, i) => {
+      const rt = i > 0 && !x.part && !info[i - 1].part ? rate(v[i], v[i - 1]) : null;
+      return '<td class="num">' + yen(v[i]) + (rt != null ? '<br><small class="' + upDown(rt).trim() + '">' + rateText(rt) + '</small>' : '') + '</td>';
+    }).join('') + '</tr>';
+  }).join('');
+  return '<h3>年間計の推移（期ごとの売上合計）</h3><p class="muted">期は11月〜10月です。金額の下の小さな数字は、前の期との増減率です（終わった期どうしだけ）。</p>'
+    + '<div class="a-charts"><div class="a-chart"><h3>期ごとの売上（全部門）</h3>' + g + '</div></div>'
+    + '<div class="r-scroll"><table class="rtable atable ytable"><thead><tr><th class="rname">部門</th>' + info.map((x) => '<th class="num">' + head(x) + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
 function renderAnalysis() {
@@ -284,6 +321,7 @@ function renderAnalysis() {
     + '</div></div>';
   h += trendTable(tr);
   h += deptTable(data, aState.end);
+  h += yearSection(data);
   box.innerHTML = h;
   setupLineScroll();
   $('a-note').textContent = '売上は区分が「売上高」の科目の合計です（税込経理の期は税込）。決算整理仕訳の売上は、その期の10月に入れています。2026年10月期まではMFから移した数字です。グラフは点をなぞると数字が出ます。';
