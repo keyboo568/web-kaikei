@@ -140,7 +140,7 @@ function deptMatch(sel) {
 }
 
 // ---------- 表の数字を作る ----------
-const rState = { kind: 'tb', fy: null, dept: '', part: 'pl', open: new Set() };
+const rState = { kind: 'month', fy: null, dept: '', part: 'pl', open: new Set() };   // 最初はPLの月次推移（v0.7.3）
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 
 // 1年分を、表の列に直す。kind = tb（期首・増減・期末）／month（12か月＋決算＋合計）／year（1列）
