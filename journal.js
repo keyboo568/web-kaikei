@@ -92,7 +92,8 @@ function ruleHits(rule, r) {
   if (rule.max != null && amt > rule.max) return false;
   const t = norm(rule.text);
   if (!t) return false;
-  const cands = [norm(r.desc), norm(stmtText(r))];
+  // 摘要だけ／全部（種類・摘要・相手・メモ）／種類＋摘要（MFから移したルールは「出金 ユウシヘンサイ」の形）
+  const cands = [norm(r.desc), norm(stmtText(r)), norm([r.kind, r.desc].filter(Boolean).join(' '))];
   if (rule.match === 'exact') return cands.includes(t);
   if (rule.match === 'prefix') return cands.some((c) => c.startsWith(t));
   return cands[1].includes(t);
@@ -789,6 +790,18 @@ function setupJournalEditor() {
   });
   $('j-rule').addEventListener('input', (e) => { if (e.target.id === 'r-text') ed.rule.text = e.target.value; });
   $('j-cancel').addEventListener('click', () => $('j-dialog').close());
+  // 小窓の外（暗いところ）を押したら閉じる。小窓の中で押して外で離したとき（文字を選ぶときなど）は閉じない
+  const dlg = $('j-dialog');
+  const outside = (e) => {
+    const r = dlg.getBoundingClientRect();
+    return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let downOut = false;
+  dlg.addEventListener('pointerdown', (e) => { downOut = outside(e); });
+  dlg.addEventListener('click', (e) => {
+    if (downOut && outside(e) && $('busy').hidden) dlg.close();
+    downOut = false;
+  });
   $('j-form').addEventListener('submit', (e) => { e.preventDefault(); saveEditor(); });
   $('j-delete').addEventListener('click', deleteEditor);
 }
