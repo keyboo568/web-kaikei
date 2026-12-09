@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.6.1">
+<link rel="stylesheet" href="style.css?v=0.6.2">
 </head>
 <body>
 <header>
@@ -115,7 +115,7 @@
     <label class="j-date">日付 <input id="j-date" type="date"></label>
     <div class="j-scroll">
       <table class="j-table">
-        <thead><tr><th class="dr">借方</th><th class="cr">貸方</th><th>摘要</th><th></th></tr></thead>
+        <thead><tr><th class="dr">借方<div class="cap"><span>科目</span><span>小科目</span><span class="amt">金額</span></div><div class="cap"><span>取引先</span><span>部門</span><span>税区分</span></div></th><th class="cr">貸方<div class="cap"><span>科目</span><span>小科目</span><span class="amt">金額</span></div><div class="cap"><span>取引先</span><span>部門</span><span>税区分</span></div></th><th>摘要</th><th></th></tr></thead>
         <tbody id="j-lines"></tbody>
       </table>
     </div>
@@ -141,9 +141,9 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.6.1"></script>
-<script src="master.js?v=0.6.1"></script>
-<script src="journal.js?v=0.6.1"></script>
-<script src="app.js?v=0.6.1"></script>
+<script src="formats.js?v=0.6.2"></script>
+<script src="master.js?v=0.6.2"></script>
+<script src="journal.js?v=0.6.2"></script>
+<script src="app.js?v=0.6.2"></script>
 </body>
 </html>

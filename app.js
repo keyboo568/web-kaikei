@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -541,7 +541,7 @@ function renderList() {
       const sub = [r.kind, r.partner, r.memo].filter(Boolean).map((x) => '<div class="muted">' + esc(x) + '</div>').join('');
       const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
         + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '');
-      return '<tr>' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
+      return '<tr class="tap" data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
         + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
         + '<td class="num muted">' + yen(r.balance) + '</td>'
         + '<td class="cand">' + candCell(r) + '</td><td class="ops">' + opsCell(r) + '</td></tr>';

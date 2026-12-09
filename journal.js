@@ -102,15 +102,19 @@ function cmpArr(a, b) {
   for (let i = 0; i < a.length; i++) { if (a[i] > b[i]) return 1; if (a[i] < b[i]) return -1; }
   return 0;
 }
-// 当たったルールのうち、いちばん細かく決めたもの（完全一致＞前方一致＞含む、口座や金額で絞ったもの、長い文字、新しいもの）
-function findRule(r) {
-  let best = null, bs = null;
-  for (const x of rulesF.data.rules || []) {
-    if (!ruleHits(x, r)) continue;
-    const s = [MATCH_RANK[x.match] || 1, x.accounts && x.accounts.length ? 1 : 0, x.min != null || x.max != null ? 1 : 0, norm(x.text).length, x.at || ''];
-    if (!bs || cmpArr(s, bs) > 0) { best = x; bs = s; }
-  }
-  return best;
+// 当たったルールを、細かく決めたものから順に（完全一致＞前方一致＞含む、口座や金額で絞ったもの、長い文字、新しいもの）
+function findRules(r) {
+  const score = (x) => [MATCH_RANK[x.match] || 1, x.accounts && x.accounts.length ? 1 : 0, x.min != null || x.max != null ? 1 : 0, norm(x.text).length, x.at || ''];
+  return (rulesF.data.rules || []).filter((x) => ruleHits(x, r)).sort((a, b) => cmpArr(score(b), score(a)));
+}
+const findRule = (r) => findRules(r)[0] || null;
+// ルールの中身を1行で（「ＦＡＮＣＬＯＶＥ」と完全に同じ・どの口座でも → 通信費／情報システム）
+function ruleBrief(x) {
+  const accs = (x.accounts || []).map((id) => (F.accountById(id) || {}).name || id);
+  const amt = (x.min != null || x.max != null) ? '・金額 ' + (x.min != null ? yen(x.min) + '円以上' : '') + (x.max != null ? yen(x.max) + '円以下' : '') : '';
+  return '「' + x.text + '」' + (x.match === 'contains' ? 'を含む' : x.match === 'prefix' ? 'で始まる' : 'と完全に同じ')
+    + '・' + (accs.length ? accs.join('・') + 'だけ' : 'どの口座でも') + amt
+    + ' → ' + x.lines.map((l) => accLabel(l.account, l.sub) + (x.lines.length > 1 ? '（' + (l.amt === 'fixed' ? yen(l.amount) + '円' : AMT_LABEL[l.amt] || '') + '）' : '')).join('・');
 }
 
 // 覚える文字の案：日付・番号（2けた以上の数字）を除く
@@ -390,8 +394,8 @@ function opsCell(r) {
     + '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">' + (d ? '直して確定' : '仕訳を入れる') + '</button>';
 }
 function pickCell(r) {
-  if (r.journalized || !isComplete(drafts.get(r.id))) return '<td></td>';
-  return '<td><input type="checkbox" class="pick" data-id="' + r.id + '"' + (picked.has(r.id) ? ' checked' : '') + '></td>';
+  if (r.journalized || !isComplete(drafts.get(r.id))) return '<td class="pick"></td>';
+  return '<td class="pick"><input type="checkbox" class="pick" data-id="' + r.id + '"' + (picked.has(r.id) ? ' checked' : '') + '></td>';
 }
 // 明細一覧を描く前に候補を作る
 function prepareDrafts(rows) {
@@ -411,13 +415,21 @@ function bulkBar(ready) {
 
 function setupJournalList() {
   $('list').addEventListener('click', (e) => {
+    if (!$('busy').hidden) return;
     const b = e.target.closest('button[data-act]');
-    if (!b || !$('busy').hidden) return;
-    const r = rowById(b.dataset.id);
-    if (!r) return;
-    if (b.dataset.act === 'confirm') confirmRows([r.id]);
-    else if (b.dataset.act === 'edit') openJournal({ stmt: r });
-    else if (b.dataset.act === 'open') openJournal({ stmt: r, journal: journalById(r.journal) });
+    if (b) {
+      const r = rowById(b.dataset.id);
+      if (!r) return;
+      if (b.dataset.act === 'confirm') confirmRows([r.id]);
+      else if (b.dataset.act === 'edit') openJournal({ stmt: r });
+      else if (b.dataset.act === 'open') openJournal({ stmt: r, journal: journalById(r.journal) });
+      return;
+    }
+    // 行のどこを押しても仕訳の入力を開く（チェックの欄は除く）
+    if (e.target.closest('input,label,a,td.pick')) return;
+    const tr = e.target.closest('tr[data-id]');
+    const r = tr && rowById(tr.dataset.id);
+    if (r) openJournal({ stmt: r });
   });
   $('list').addEventListener('change', (e) => {
     if (e.target.classList.contains('pick')) {
@@ -513,9 +525,9 @@ function halfHtml(l, side) {
   return '<td class="half ' + side + (lock ? ' money' : '') + '" data-side="' + side + '">'
     + '<div class="h1">'
     + '<input data-k="account" list="dl-acc" placeholder="科目" value="' + esc(a ? a.name : '') + '"' + dis + ' autocomplete="off">'
-    + '<select data-k="sub"' + dis + '><option value="">' + (subs.length ? '（小科目）' : '') + '</option>'
+    + '<select data-k="sub"' + (lock || !subs.length ? ' disabled' : '') + '><option value="">' + (!a ? '（小科目）' : subs.length ? '（指定なし）' : '（小科目なし）') + '</option>'
     + subs.map((s) => '<option value="' + s.id + '"' + (s.id === l.sub ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select>'
-    + '<input data-k="amount" type="number" min="1" step="1" placeholder="金額" value="' + (l && l.amount != null ? esc(l.amount) : '') + '"' + dis + '>'
+    + '<input data-k="amount" type="text" inputmode="numeric" placeholder="金額" value="' + (l && l.amount != null ? comma(l.amount) : '') + '"' + dis + ' autocomplete="off">'
     + '</div><div class="h2">'
     + '<input data-k="partner" list="dl-partner" placeholder="取引先" value="' + esc(p ? p.name : '') + '" autocomplete="off">'
     + '<input data-k="dept" list="dl-dept" placeholder="部門" value="' + esc(d ? deptLabel(d) : '') + '" autocomplete="off">'
@@ -542,11 +554,57 @@ function renderEditor() {
     if (!linkOf(s)) head += '<p class="ng">この口座の科目が未設定です。マスタの「口座と科目」で決めてください。</p>';
     if (ed.from) head += '<p class="muted">' + (ed.from.type === 'rule' ? 'ルールで入れた候補です' : '前に確定した似た仕訳から入れた候補です') + '</p>';
   }
+  if (s) head += rulesPicker();
   $('j-head').innerHTML = head;
   $('j-date').value = ed.date;
   $('j-lines').innerHTML = ed.rows.map(rowHtml).join('');
   renderTotals();
   renderRuleBox();
+}
+
+// この明細に当たるルールの一覧（どれを使うか選ぶ・消す）
+function rulesPicker() {
+  const hits = findRules(ed.stmt);
+  if (!hits.length) return '';
+  const cur = ed.from && ed.from.type === 'rule' ? ed.from.id : '';
+  const pick = !ed.journal && hits.length > 1;
+  return '<div class="j-hits"><p class="muted">この明細に当たるルール（' + hits.length + '本）' + (pick ? '：使うものを選べます' : '') + '</p>'
+    + hits.map((x) => '<div class="hit">'
+      + (pick ? '<label><input type="radio" name="j-hit" value="' + x.id + '"' + (x.id === cur ? ' checked' : '') + '> ' : '<span>')
+      + esc(ruleBrief(x)) + (x.from === 'mf' ? ' <span class="muted">（MFから）</span>' : '')
+      + (pick ? '</label>' : '</span>')
+      + ' <button type="button" class="link danger-link" data-del-rule="' + x.id + '">このルールを消す</button></div>').join('')
+    + '</div>';
+}
+// ルールを消す（このルールだけ。仕訳は変わらない）
+async function deleteRule(id) {
+  const x = (rulesF.data.rules || []).find((r) => r.id === id);
+  if (!x) return;
+  if (!confirm('このルールを消しますか？\n' + ruleBrief(x) + '\n\n消しても、これまでの仕訳は変わりません。')) return;
+  const list = rulesF.data.rules.filter((r) => r.id !== id);
+  const ok = await saveOrReload(async () => {
+    busyOn('ルールを消しています…');
+    const shas = await commitFiles([{ path: RULES_PATH, text: jsonText({ rules: list }), base: rulesF.sha }], 'ルールを消す: ' + x.text);
+    rulesF = { data: { rules: list }, sha: shas[RULES_PATH] };
+  });
+  if (!ok) { if ($('j-dialog').open) $('j-dialog').close(); return; }
+  // 消したルールで入れていた候補なら、次に当たるルール（無ければ前の仕訳）に入れ替える。消したルールを作り直さないように「次から同じにする」は外す
+  if (ed.from && ed.from.type === 'rule' && ed.from.id === id && !ed.journal) {
+    const d = candidateFor(ed.stmt);
+    if (d) { applyDraft(d); } else { ed.from = null; }
+    ed.rule.on = false;
+  }
+  renderEditor();
+  renderList();
+}
+// 候補（ルール・前の仕訳）を入力欄に入れ直す
+function applyDraft(d) {
+  ed.from = d.from;
+  ed.lines = d.lines.map((l) => ({ ...l }));
+  ed.rows = pairRows(ed.lines);
+  syncLines();
+  const rule = d.from.type === 'rule' ? (rulesF.data.rules || []).find((x) => x.id === d.from.id) : null;
+  if (rule) Object.assign(ed.rule, { text: rule.text, match: rule.match, scope: rule.accounts && rule.accounts.length ? 'this' : 'any' });
 }
 
 function renderTotals() {
@@ -578,6 +636,28 @@ function renderRuleBox() {
   box.innerHTML = h;
 }
 
+// 金額：カンマ付きで見せる。全角数字・カンマ入りでも読む
+const comma = (n) => (n == null || n === '' ? '' : Number(n).toLocaleString('ja-JP'));
+function amountOf(v) {
+  const t = String(v || '').normalize('NFKC').replace(/[,\s円]/g, '');
+  if (t === '') return null;
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
+// 打っている途中でもカンマを入れる（カーソルの位置は、右から数えた数字の数で保つ）
+function formatAmountInput(el) {
+  const v = el.value.normalize('NFKC');
+  const pos = el.selectionStart == null ? v.length : el.selectionStart;
+  const right = v.slice(pos).replace(/\D/g, '').length;
+  const digits = v.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  const f = digits ? Number(digits).toLocaleString('ja-JP') : '';
+  if (f === el.value) return;
+  el.value = f;
+  let p = f.length, seen = 0;
+  while (p > 0 && seen < right) { p--; if (/\d/.test(f[p])) seen++; }
+  if (right === 0) p = f.length;
+  try { el.setSelectionRange(p, p); } catch { /* 選べない欄は無視 */ }
+}
+
 // 入力欄の値を行に入れる（名前 → id）
 function readField(l, k, el) {
   const v = el.value.trim();
@@ -603,7 +683,7 @@ function readField(l, k, el) {
     l.dept = d ? d.id : '';
     return;
   }
-  if (k === 'amount') { l.amount = v === '' ? null : Number(v); l.amt = 'fixed'; return 'totals'; }
+  if (k === 'amount') { const n = amountOf(v); l.amount = n; l.amt = 'fixed'; if (v !== '' && n == null) el.classList.add('bad'); return 'totals'; }
   l[k] = v; // tax・biz
 }
 
@@ -633,11 +713,20 @@ function refreshRest() {
   settleRest(ed.lines);
   const ri = ed.rows.findIndex((r) => r.dr === R || r.cr === R);
   const inp = $('j-lines').querySelector('tr[data-r="' + ri + '"] td.half.' + R.side + ' input[data-k="amount"]');
-  if (inp) inp.value = R.amount == null ? '' : R.amount;
+  if (inp) inp.value = R.amount == null ? '' : comma(R.amount);
 }
 
 function setupJournalEditor() {
   const tbody = $('j-lines');
+  $('j-head').addEventListener('change', (e) => {
+    if (e.target.name !== 'j-hit') return;
+    const x = (rulesF.data.rules || []).find((r) => r.id === e.target.value);
+    if (x) { applyDraft(draftFromRule(ed.stmt, x)); renderEditor(); }
+  });
+  $('j-head').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-del-rule]');
+    if (b && $('busy').hidden) deleteRule(b.dataset.delRule);
+  });
   tbody.addEventListener('change', (e) => {
     const el = e.target, k = el.dataset.k, tr = el.closest('tr');
     if (!k || !tr) return;
@@ -667,6 +756,7 @@ function setupJournalEditor() {
     const side = el.closest('td.half').dataset.side;
     let l = row[side];
     if (!l) { if (el.value === '') return; l = newLineIn(row, side, tr); }
+    formatAmountInput(el);
     readField(l, 'amount', el);
     refreshRest(); // ほかの行の金額を変えたら、「残り」の行を合わせ直す
     renderTotals();
@@ -807,7 +897,7 @@ function renderJournals() {
   $('journals').innerHTML = '<table class="rows"><thead><tr><th>日付</th><th>借方</th><th>貸方</th><th>摘要</th><th></th></tr></thead><tbody>'
     + list.map((j) => {
       const memos = [...new Set(j.lines.map((l) => l.memo).filter(Boolean))];
-      return '<tr><td>' + ymd(j.date) + '</td><td>' + side(j, 'dr') + '</td><td>' + side(j, 'cr') + '</td><td class="name">' + memos.map(esc).join('<br>')
+      return '<tr class="tap" data-jid="' + j.id + '"><td>' + ymd(j.date) + '</td><td>' + side(j, 'dr') + '</td><td>' + side(j, 'cr') + '</td><td class="name">' + memos.map(esc).join('<br>')
         + (j.src === 'manual' ? '<div class="muted">手入力</div>' : '') + '</td><td><button type="button" class="small" data-jid="' + j.id + '">見る・直す</button></td></tr>';
     }).join('') + '</tbody></table>';
 }
@@ -815,7 +905,7 @@ function setupJournalTab() {
   $('jf-month').addEventListener('change', (e) => { jFilter.month = e.target.value; renderJournals(); });
   $('j-new').addEventListener('click', () => { $('jl-msg').innerHTML = ''; openJournal({}); });
   $('journals').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-jid]');
+    const b = e.target.closest('[data-jid]'); // 行のどこを押しても開く
     if (!b || !$('busy').hidden) return;
     const j = journalById(b.dataset.jid);
     if (!j) return;
