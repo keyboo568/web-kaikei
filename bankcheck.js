@@ -34,7 +34,7 @@ function bankCheckRows(fy, ym) {
   for (const a of F.ACCOUNTS.filter((x) => x.kind === 'bank')) {
     const ln = L[a.id];
     const b = bankBalanceAt(a.id, end);
-    const unj = allRows().filter((r) => r.account === a.id && r.date <= end && !r.journalized).length;
+    const unj = allRows().filter((r) => r.account === a.id && r.date <= end && !r.journalized && !r.ignored).length;
     const row = { name: a.name + (a.last4[0] ? '（…' + a.last4[0] + '）' : ''), bank: b.balance, last: b.last, unj, book: null, note: '' };
     if (ln) { row.book = book(ln.account, ln.sub); used.add(ln.account + '|' + (ln.sub || '')); accs.add(ln.account); }
     else row.note = '口座と科目が未設定';

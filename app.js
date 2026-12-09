@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -490,10 +490,12 @@ async function doImport() {
 // ---------- 未仕訳（仕訳がまだの明細の一覧） ----------
 // 仕訳がまだの明細だけを、銀行・カード／月で絞って見る。候補を付け、確定・まとめて確定ができる（journal.js）
 // 確定した仕訳を見る・直すのは「仕訳」タブ
-const listFilter = { account: '', month: '' };
+const listFilter = { account: '', month: '', ignored: false };   // ignored：無視した明細を見る（v0.10.0）
+const listPool = () => allRows().filter((r) => !r.journalized && (listFilter.ignored ? r.ignored : !r.ignored));
 
 function renderListFilters() {
-  const rows = allRows().filter((r) => !r.journalized);
+  const rows = listPool();
+  $('f-ignored').checked = listFilter.ignored;
   const accIds = new Set(rows.map((r) => r.account));
   const accOpts = ['<option value="">すべて</option>']
     .concat(F.ACCOUNTS.filter((a) => accIds.has(a.id)).map((a) => '<option value="' + a.id + '">' + esc(a.name) + '</option>'));
@@ -509,7 +511,8 @@ function renderListFilters() {
 }
 
 function renderList() {
-  const all = allRows().filter((r) => !r.journalized);
+  const all = listPool();
+  const nIgn = allRows().filter((r) => !r.journalized && r.ignored).length;
   const rows = all.filter((r) => (!listFilter.account || r.account === listFilter.account)
     && (!listFilter.month || r.date.slice(0, 7) === listFilter.month));
   // 日付の古い順（処理する順）。同じ日は銀行・カードの並び順
@@ -524,14 +527,16 @@ function renderList() {
   };
   let sumIn = 0, sumOut = 0;
   for (const r of rows) { const f = flow(r); sumIn += f.inn || 0; sumOut += f.out || 0; }
-  $('list-summary').innerHTML = rows.length + '件　入金 ' + yen(sumIn) + '円　出金・カード利用 ' + yen(sumOut) + '円'
-    + (rows.length !== all.length ? '<br>未仕訳は全部で ' + all.length + '件' : '');
+  $('list-summary').innerHTML = (listFilter.ignored ? '無視した明細 ' : '') + rows.length + '件　入金 ' + yen(sumIn) + '円　出金・カード利用 ' + yen(sumOut) + '円'
+    + (rows.length !== all.length ? '<br>' + (listFilter.ignored ? '無視した明細' : '未仕訳') + 'は全部で ' + all.length + '件' : '')
+    + (!listFilter.ignored && nIgn ? '<br>ほかに無視した明細が ' + nIgn + '件あります（「無視した明細を見る」で見る・戻す）' : '');
 
   // 候補（ルール・前の仕訳）を作る（journal.js）
-  const ready = prepareDrafts(rows);
+  const ready = prepareDrafts(listFilter.ignored ? [] : rows);
   $('list-bulk').innerHTML = bulkBar(ready);
 
   if (!rows.length) {
+    if (listFilter.ignored) { $('list').innerHTML = '<p class="muted">' + (all.length ? '条件に合う無視した明細はありません' : '無視した明細はありません') + '</p>'; return; }
     $('list').innerHTML = '<p class="muted">' + (all.length ? '条件に合う未仕訳の明細はありません' : (allRows().length ? '未仕訳の明細はありません' : 'まだ明細を取り込んでいません')) + '</p>';
     return;
   }
@@ -543,7 +548,7 @@ function renderList() {
       const sub = [r.kind, r.partner, r.memo].filter(Boolean).map((x) => '<div class="muted">' + esc(x) + '</div>').join('');
       const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
         + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '');
-      return '<tr class="tap" data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
+      return '<tr' + (r.ignored ? ' class="ignored"' : ' class="tap"') + ' data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
         + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
         + '<td class="num muted">' + yen(r.balance) + '</td>'
         + '<td class="cand">' + candCell(r) + '</td><td class="ops">' + opsCell(r) + '</td></tr>';
@@ -557,6 +562,7 @@ function renderAll() {
   renderJournals();
   renderMaster();
   renderReport();
+  renderAnalysis();
 }
 
 // ---------- タブ（取り込み／明細一覧／仕訳／マスタ） ----------
@@ -567,8 +573,12 @@ function showTab(name) {
   $('tab-journal').hidden = name !== 'journal';
   $('tab-master').hidden = name !== 'master';
   $('tab-report').hidden = name !== 'report';
-  document.body.classList.toggle('report-on', name === 'report');   // 試算表・推移は画面の幅いっぱいに使う
+  $('tab-entry').hidden = name !== 'entry';
+  $('tab-analysis').hidden = name !== 'analysis';
+  document.body.classList.toggle('report-on', ['report', 'entry', 'analysis'].includes(name));   // 試算表・推移・仕訳入力・分析は画面の幅いっぱいに使う
   if (name === 'report') renderReport();
+  if (name === 'entry') mountEntry();
+  if (name === 'analysis') renderAnalysis();
 }
 function setupTabs() {
   for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -626,7 +636,7 @@ function init() {
   setupMaster();
   setupJournal();
   setupReport();
-  setupLedger(); setupBankCheck();
+  setupLedger(); setupBankCheck(); setupAnalysis();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();

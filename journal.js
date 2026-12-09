@@ -9,6 +9,7 @@ const JOURNAL_DIR = 'journals';
 const HISTORY_DIR = 'history';
 const RULES_PATH = 'masters/rules.json';
 const LINKS_PATH = 'masters/links.json';
+const TEMPLATES_PATH = 'masters/templates.json';   // 手入力のテンプレート（v0.10.0）
 const BIZ = ['第1種', '第2種', '第3種', '第4種', '第5種', '第6種'];
 const MATCH_LABEL = { contains: '含む', exact: '完全に同じ', prefix: 'で始まる' };
 const AMT_LABEL = { fixed: '固定額', rest: '残り全部', input: '毎回入れる' };
@@ -18,20 +19,26 @@ let journals = {};
 let rulesF = { data: { rules: [] }, sha: null };
 // 銀行・カード → お金が出入りする科目（普通預金／京都銀行 など）: links[口座id] = { account, sub }
 let linksF = { data: { links: {} }, sha: null };
+// 仕訳入力のテンプレート: { templates: [{ id, name, adjust?, lines: [{ side, account, sub, partner, dept, tax, biz, amount, memo }], at, upd }] }
+// 空いた欄（科目・金額なども）をそのまま持てる
+let tplF = { data: { templates: [] }, sha: null };
 
 async function loadJournalData(treeList) {
   const jf = treeList.map((t) => [t, new RegExp('^' + JOURNAL_DIR + '/(\\d{4})\\.json$').exec(t.path)]).filter(([, m]) => m);
   const r = treeList.find((t) => t.path === RULES_PATH);
   const l = treeList.find((t) => t.path === LINKS_PATH);
-  const [jTexts, rText, lText] = await Promise.all([
+  const tp = treeList.find((t) => t.path === TEMPLATES_PATH);
+  const [jTexts, rText, lText, tText] = await Promise.all([
     Promise.all(jf.map(([t]) => readBlobText(t.sha))),
     r ? readBlobText(r.sha) : null,
     l ? readBlobText(l.sha) : null,
+    tp ? readBlobText(tp.sha) : null,
   ]);
   journals = {};
   jf.forEach(([t, m], i) => { journals[m[1]] = { data: JSON.parse(jTexts[i]), sha: t.sha }; });
   rulesF = r ? { data: JSON.parse(rText), sha: r.sha } : { data: { rules: [] }, sha: null };
   linksF = l ? { data: JSON.parse(lText), sha: l.sha } : { data: { links: {} }, sha: null };
+  tplF = tp ? { data: JSON.parse(tText), sha: tp.sha } : { data: { templates: [] }, sha: null };
 }
 const allJournals = () => Object.values(journals).flatMap((j) => j.data.journals || []);
 const journalById = (id) => allJournals().find((j) => j.id === id);
@@ -288,7 +295,10 @@ async function saveBatch(ch, message) {
     touchedJ.add(fy);
     hist.push({ at: now, op: old.has(j.id) ? 'edit' : 'add', id: j.id, before: old.get(j.id) || null, after: j });
   }
-  for (const id of ch.del) hist.push({ at: now, op: 'delete', id, before: old.get(id) || null, after: null });
+  for (const id of ch.del) {
+    const b = old.get(id) || null;
+    hist.push({ at: now, op: b && (b.stmts || []).length ? 'unjournalize' : 'delete', id, before: b, after: null });   // 明細の仕訳は「解除」（明細は残り、未仕訳に戻る）
+  }
   // 明細の「仕訳済み」を付け外しする
   const link = new Map();
   for (const id of drop) for (const s of (old.get(id) || {}).stmts || []) link.set(s, null);
@@ -384,6 +394,10 @@ function draftWarn(r, d) {
   return '';
 }
 function candCell(r) {
+  if (r.ignored) {
+    const t = r.ignoredAt ? new Date(r.ignoredAt) : null;   // 日本の日付で見せる
+    return '<span class="tag ign">無視</span><span class="muted">' + (t ? t.getFullYear() + '/' + String(t.getMonth() + 1).padStart(2, '0') + '/' + String(t.getDate()).padStart(2, '0') + ' に無視' : '') + '</span>';
+  }
   if (r.journalized) {
     const j = journalById(r.journal);
     return j ? linesBrief(j.lines) : '<span class="ng">仕訳が見つかりません</span>';
@@ -394,21 +408,23 @@ function candCell(r) {
   return tag + linesBrief(d.lines, isComplete(d) ? '' : draftWarn(r, d));
 }
 function opsCell(r) {
+  if (r.ignored) return '<button type="button" class="small" data-act="restore" data-id="' + r.id + '">戻す</button>';
   if (r.journalized) return '<button type="button" class="small" data-act="open" data-id="' + r.id + '">見る・直す</button>';
   const d = drafts.get(r.id);
   return (isComplete(d) ? '<button type="button" class="small primary" data-act="confirm" data-id="' + r.id + '">確定</button>' : '')
-    + '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">' + (d ? '直して確定' : '仕訳を入れる') + '</button>';
+    + '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">' + (d ? '直して確定' : '仕訳を入れる') + '</button>'
+    + '<button type="button" class="small" data-act="ignore" data-id="' + r.id + '" title="口座間の振替で2行できたときの片方など。あとで戻せます">無視</button>';
 }
 function pickCell(r) {
-  if (r.journalized || !isComplete(drafts.get(r.id))) return '<td class="pick"></td>';
+  if (r.journalized || r.ignored || !isComplete(drafts.get(r.id))) return '<td class="pick"></td>';
   return '<td class="pick"><input type="checkbox" class="pick" data-id="' + r.id + '"' + (picked.has(r.id) ? ' checked' : '') + '></td>';
 }
 // 明細一覧を描く前に候補を作る
 function prepareDrafts(rows) {
   buildPastIndex();
   drafts = new Map();
-  for (const r of rows) if (!r.journalized) { const d = candidateFor(r); if (d) drafts.set(r.id, d); }
-  const ready = new Set(rows.filter((r) => !r.journalized && isComplete(drafts.get(r.id))).map((r) => r.id));
+  for (const r of rows) if (!r.journalized && !r.ignored) { const d = candidateFor(r); if (d) drafts.set(r.id, d); }
+  const ready = new Set(rows.filter((r) => !r.journalized && !r.ignored && isComplete(drafts.get(r.id))).map((r) => r.id));
   for (const id of [...picked]) if (!ready.has(id)) picked.delete(id);
   return ready;
 }
@@ -429,13 +445,15 @@ function setupJournalList() {
       if (b.dataset.act === 'confirm') confirmRows([r.id]);
       else if (b.dataset.act === 'edit') openJournal({ stmt: r });
       else if (b.dataset.act === 'open') openJournal({ stmt: r, journal: journalById(r.journal) });
+      else if (b.dataset.act === 'ignore') setIgnored([r.id], true);
+      else if (b.dataset.act === 'restore') setIgnored([r.id], false);
       return;
     }
     // 行のどこを押しても仕訳の入力を開く（チェックの欄は除く）
     if (e.target.closest('input,label,a,td.pick')) return;
     const tr = e.target.closest('tr[data-id]');
     const r = tr && rowById(tr.dataset.id);
-    if (r) openJournal({ stmt: r });
+    if (r && !r.ignored) openJournal({ stmt: r });
   });
   $('list').addEventListener('change', (e) => {
     if (e.target.classList.contains('pick')) {
@@ -475,9 +493,9 @@ function syncLines() {
   ed.lines = ed.rows.flatMap((r) => [r.dr, r.cr]).filter(Boolean);
 }
 
-function openJournal({ stmt = null, journal = null } = {}) {
-  if (!hasMasters()) { showError('マスタがまだ入っていないので、仕訳を入れられません。'); return; }
-  let lines, date, from = null;
+// 入力の中身を作る（明細から・確定した仕訳・テンプレート・まっさら）
+function buildEd({ stmt = null, journal = null, tpl = null, date = null } = {}) {
+  let lines, from = null;
   if (journal) {
     lines = journal.lines.map((l) => ({ ...l, amt: 'fixed' }));
     date = journal.date;
@@ -486,13 +504,19 @@ function openJournal({ stmt = null, journal = null } = {}) {
     if (d) { lines = d.lines.map((l) => ({ ...l })); from = d.from; }
     else lines = [moneyLine(stmt), blankLine(counterSide(stmt), Math.abs(stmt.amount), stmt.desc)];
     date = stmt.date;
+  } else if (tpl) {
+    lines = tpl.lines.map((l) => ({ ...blankLine(l.side, null, l.memo), ...l, amt: 'fixed' }));
+    // 金額が空の行が残るときは、最後の1行を「残り」にして、ほかの行の金額を入れたら合わせて入るようにする
+    const blank = lines.filter((l) => l.amount == null);
+    if (blank.length) blank[blank.length - 1].amt = 'rest';
+    date = date || today();
   } else {
     lines = [];
-    date = today();
+    date = date || today();
   }
   const rule = from && from.type === 'rule' ? (rulesF.data.rules || []).find((x) => x.id === from.id) : null;
-  ed = {
-    stmt, journal, from, date, lines, rows: pairRows(lines),
+  const e = {
+    stmt, journal, from, date, lines, rows: pairRows(lines), tpl: tpl ? tpl.id : null, adjust: !!((journal && journal.adjust) || (tpl && tpl.adjust)),
     rule: {
       on: !!stmt && !journal,
       text: rule ? rule.text : stmt ? keywordOf(stmt.desc) : '',
@@ -500,14 +524,51 @@ function openJournal({ stmt = null, journal = null } = {}) {
       scope: rule && rule.accounts && rule.accounts.length ? 'this' : 'any',
     },
   };
-  syncLines();
-  $('j-title').textContent = journal ? '仕訳を見る・直す' : stmt ? '明細から仕訳を入れる' : '仕訳を手で入れる';
+  e.lines = e.rows.flatMap((r) => [r.dr, r.cr]).filter(Boolean);
+  return e;
+}
+
+// 入力欄は1つ。小窓（明細から・直す）と「仕訳入力」タブ（手入力）のあいだで動かして使う（v0.10.0）
+let edHost = 'dialog';
+let entryEd = null;   // 仕訳入力タブで入れかけの中身（小窓を開いているあいだ取っておく）
+function placeEditor(host) {
+  const form = $('j-form');
+  if (host === 'tab') { if (form.parentNode !== $('entry-host')) $('entry-host').appendChild(form); }
+  else if (form.parentNode !== $('j-dialog')) $('j-dialog').insertBefore(form, $('j-dialog').firstChild);
+  edHost = host;
+  $('j-cancel').textContent = host === 'tab' ? 'クリア' : 'やめる';
+}
+function showEditor() {
+  const tab = edHost === 'tab';
+  $('j-title').textContent = tab ? '仕訳を手で入れる（レシート・領収書など）' : ed.journal ? '仕訳を見る・直す' : ed.stmt ? '明細から仕訳を入れる' : '仕訳を手で入れる';
   $('j-error').textContent = '';
-  $('j-delete').hidden = !journal;
-  $('j-adjust').checked = !!(journal && journal.adjust);
+  // 明細から作った仕訳は消さずに「解除」（明細は未仕訳に戻る）。手入力の仕訳は消せる
+  $('j-delete').hidden = tab || !ed.journal;
+  $('j-delete').textContent = ed.journal && (ed.journal.stmts || []).length ? '仕訳を解除して未仕訳に戻す' : 'この仕訳を消す';
+  $('j-adjust').checked = !!ed.adjust;
   fillDatalists();
   renderEditor();
+}
+function openJournal({ stmt = null, journal = null } = {}) {
+  if (!hasMasters()) { showError('マスタがまだ入っていないので、仕訳を入れられません。'); return; }
+  if (edHost === 'tab') entryEd = ed;
+  placeEditor('dialog');
+  ed = buildEd({ stmt, journal });
+  showEditor();
   $('j-dialog').showModal();
+}
+// 仕訳入力タブを開いたとき：入れかけの中身があればそれを、無ければまっさらを出す
+function mountEntry() {
+  if (!hasMasters()) { $('entry-host').innerHTML = ''; $('en-msg').innerHTML = '<span class="ng">マスタがまだ入っていないので、仕訳を入れられません。</span>'; return; }
+  if ($('j-dialog').open) return;
+  if (edHost !== 'tab') { ed = entryEd || buildEd({}); entryEd = null; placeEditor('tab'); }
+  showEditor();
+  renderTemplates();
+}
+function resetEntry(date) {
+  ed = buildEd({ date: date || (ed && ed.date) });
+  showEditor();
+  renderTemplates();
 }
 
 function fillDatalists() {
@@ -700,6 +761,8 @@ function newLineIn(row, side, tr) {
   const l = blankLine(side, null, memo);
   row[side] = l;
   syncLines();
+  // テンプレートで金額が空のまま「残り」を待っている行があれば、そちらを残りにしておく（v0.10.0）
+  if (ed.lines.some((x) => x !== l && !x.money && x.amt === 'rest' && x.amount == null)) { l.amt = 'fixed'; return l; }
   for (const x of ed.lines) if (!x.money && x !== l) x.amt = 'fixed';
   settleRest(ed.lines);
   if (!(l.amount > 0)) l.amount = null;
@@ -787,6 +850,7 @@ function setupJournalEditor() {
     if (f) f.focus();
   });
   $('j-date').addEventListener('change', (e) => { ed.date = e.target.value; });
+  $('j-adjust').addEventListener('change', (e) => { ed.adjust = e.target.checked; });
   $('j-rule').addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'r-on') { ed.rule.on = el.checked; renderRuleBox(); }
@@ -795,7 +859,14 @@ function setupJournalEditor() {
     else if (el.dataset.amt != null) ed.lines[Number(el.dataset.amt)].amt = el.value;
   });
   $('j-rule').addEventListener('input', (e) => { if (e.target.id === 'r-text') ed.rule.text = e.target.value; });
-  $('j-cancel').addEventListener('click', () => $('j-dialog').close());
+  $('j-cancel').addEventListener('click', () => {
+    if (edHost !== 'tab') { $('j-dialog').close(); return; }
+    if (ed.lines.some((l) => l.account || Number(l.amount) > 0) && !confirm('入れた中身を消して、まっさらにしますか？')) return;
+    $('en-msg').innerHTML = '';
+    resetEntry(today());
+  });
+  // 小窓を閉じたら、仕訳入力タブを見ているときは入力欄をタブに戻す
+  $('j-dialog').addEventListener('close', () => { if (!$('tab-entry').hidden) mountEntry(); });
   // 小窓の外（暗いところ）を押したら閉じる。小窓の中で押して外で離したとき（文字を選ぶときなど）は閉じない
   const dlg = $('j-dialog');
   const outside = (e) => {
@@ -871,8 +942,18 @@ async function saveEditor() {
   const j = makeJournal(ed.journal, ed.date, ed.lines, stmtIds, now, $('j-adjust').checked);
   const rules = ed.stmt && ed.rule.on ? rulesWith(ed.stmt, ed.lines) : null;
   const label = ed.stmt ? ed.stmt.desc : (ed.lines[0].memo || '');
+  const inTab = edHost === 'tab';
   const ok = await saveOrReload(() => saveBatch({ put: [j], del: [], rules },
     (ed.journal ? '仕訳を直す: ' : '仕訳を確定: ') + ymd(ed.date) + ' ' + label + (rules ? '（ルールも保存）' : '')));
+  if (ok && inTab) {
+    // 仕訳入力タブ：続けて入れられるように、同じ日付でまっさらにする
+    jFilter.month = ed.date.slice(0, 7);
+    renderAll();
+    resetEntry(ed.date);
+    $('en-msg').innerHTML = '<span class="ok">' + esc(ymd(j.date) + ' ' + label + '（' + yen(sums(j.lines).dr) + '円）を保存しました。「仕訳」タブで見る・直す・消すができます。') + '</span>';
+    return;
+  }
+  if (inTab) return;   // 失敗：入れた中身はそのまま残す
   if (ok) {
     $('j-dialog').close();
     jFilter.month = ed.date.slice(0, 7); // 仕訳タブは、保存した仕訳の月を見せる
@@ -887,9 +968,9 @@ async function saveEditor() {
 
 async function deleteEditor() {
   if (!ed.journal) return;
-  const what = ed.stmt ? '\n消すと、この明細は「未仕訳」に戻ります。' : '';
-  if (!confirm('この仕訳を消しますか？' + what)) return;
-  const ok = await saveOrReload(() => saveBatch({ put: [], del: [ed.journal.id] }, '仕訳を消す: ' + ymd(ed.journal.date)));
+  const fromStmt = (ed.journal.stmts || []).length > 0;
+  if (!confirm(fromStmt ? 'この仕訳を解除しますか？\n明細は消えずに「未仕訳」に戻ります。' : 'この仕訳を消しますか？（手で入れた仕訳です）')) return;
+  const ok = await saveOrReload(() => saveBatch({ put: [], del: [ed.journal.id] }, (fromStmt ? '仕訳を解除: ' : '仕訳を消す: ') + ymd(ed.journal.date)));
   if ($('j-dialog').open) $('j-dialog').close();
   if (ok) renderAll();
 }
@@ -922,7 +1003,7 @@ function renderJournals() {
 }
 function setupJournalTab() {
   $('jf-month').addEventListener('change', (e) => { jFilter.month = e.target.value; renderJournals(); });
-  $('j-new').addEventListener('click', () => { $('jl-msg').innerHTML = ''; openJournal({}); });
+  $('j-new').addEventListener('click', () => { $('jl-msg').innerHTML = ''; showTab('entry'); });
   $('journals').addEventListener('click', (e) => {
     const b = e.target.closest('[data-jid]'); // 行のどこを押しても開く
     if (!b || !$('busy').hidden) return;
@@ -931,6 +1012,112 @@ function setupJournalTab() {
     const r = (j.stmts || []).length ? rowById(j.stmts[0]) : null;
     openJournal({ stmt: r, journal: j });
   });
+}
+
+
+// ---------- 明細を無視する・戻す（v0.10.0） ----------
+// 取り込んだ明細は消さない。仕訳にしない明細（口座間の振替で2行できたときの片方など）は「無視」にして未仕訳から外す
+// 無視した明細は「無視した明細を見る」で見て、「戻す」で未仕訳に戻せる
+async function setIgnored(ids, on) {
+  const now = new Date().toISOString();
+  const set = new Set(ids), touched = new Set(), hist = [], done = [];
+  for (const fy of Object.keys(stmts)) {
+    for (const r of stmts[fy].data.rows) {
+      if (!set.has(r.id) || r.journalized || !!r.ignored === on) continue;
+      if (on) { r.ignored = true; r.ignoredAt = now; } else { delete r.ignored; delete r.ignoredAt; }
+      touched.add(fy);
+      done.push(r);
+      hist.push({ at: now, op: on ? 'ignore' : 'restore', stmt: r.id, row: { date: r.date, account: r.account, amount: r.amount, desc: r.desc } });
+    }
+  }
+  if (!done.length) return;
+  const files = [...touched].map((fy) => ({ path: STATEMENT_DIR + '/' + fy + '.json', text: jsonText(stmts[fy].data), base: stmts[fy].sha, set: (x) => { stmts[fy].sha = x; } }));
+  files.push({ path: HISTORY_DIR + '/' + now.slice(0, 7) + '.json', build: (prev) => jsonText({ entries: (prev ? JSON.parse(prev).entries || [] : []).concat(hist) }) });
+  const r0 = done[0];
+  const what = ymd(r0.date) + ' ' + r0.desc + ' ' + yen(Math.abs(r0.amount)) + '円';
+  const ok = await saveOrReload(async () => {
+    busyOn('保存しています…');
+    const shas = await commitFiles(files, (on ? '明細を無視: ' : '無視を戻す: ') + what);
+    for (const f of files) if (f.set) f.set(shas[f.path]);
+  });
+  if (!ok) return;
+  if (!on && !allRows().some((x) => x.ignored && !x.journalized)) listFilter.ignored = false;   // 無視した明細が無くなったら、ふつうの一覧に戻す
+  renderAll();
+  $('list-msg').innerHTML = '<span class="ok">' + esc(what) + (on ? ' を無視にしました。「無視した明細を見る」から戻せます。' : ' を未仕訳に戻しました。') + '</span>';
+}
+function setupIgnore() {
+  $('f-ignored').addEventListener('change', (e) => { listFilter.ignored = e.target.checked; $('list-msg').innerHTML = ''; renderListFilters(); renderList(); });
+}
+
+// ---------- 仕訳入力タブ：テンプレート（v0.10.0） ----------
+// 今の入力を名前を付けて取っておき、次から選ぶだけで入れる。科目・金額などは空のままでも取っておける
+const tplList = () => tplF.data.templates || [];
+function renderTemplates() {
+  const list = tplList().slice().sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  $('tpl-pick').innerHTML = '<option value="">（テンプレートを選ぶ）</option>'
+    + list.map((t) => '<option value="' + t.id + '"' + (ed && t.id === ed.tpl ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('');
+  $('tpl-del').hidden = !(ed && ed.tpl && tplList().some((t) => t.id === ed.tpl));
+  $('tpl-count').textContent = list.length ? list.length + '件' : 'まだありません';
+}
+// テンプレートに取っておく形（空の欄は持たない。科目や金額が空でもよい）
+function tplLines() {
+  syncLines();
+  return ed.lines.filter((l) => l.account || Number(l.amount) > 0 || l.memo || l.partner || l.dept).map((l) => {
+    const o = { side: l.side };
+    for (const k of ['account', 'sub', 'partner', 'dept', 'tax', 'biz', 'memo']) if (l[k]) o[k] = l[k];
+    if (Number(l.amount) > 0) o.amount = Number(l.amount);
+    return o;
+  });
+}
+async function saveTemplates(list, message) {
+  const data = { templates: list };
+  return saveOrReload(async () => {
+    busyOn('テンプレートを保存しています…');
+    const shas = await commitFiles([{ path: TEMPLATES_PATH, text: jsonText(data), base: tplF.sha }], message);
+    tplF = { data, sha: shas[TEMPLATES_PATH] };
+  });
+}
+async function saveTemplate() {
+  const lines = tplLines();
+  if (!lines.length) { $('en-msg').innerHTML = '<span class="ng">入力欄が空なので、テンプレートにできません。科目・金額・摘要などを入れてから保存してください。</span>'; return; }
+  const cur = tplList().find((t) => t.id === ed.tpl);
+  const memo = (lines.find((l) => l.memo) || {}).memo || '';
+  const name = (prompt('テンプレートの名前', cur ? cur.name : memo) || '').trim();
+  if (!name) return;
+  const now = new Date().toISOString();
+  const list = tplList().map((t) => ({ ...t }));
+  let hit = list.find((t) => t.name === name);
+  if (hit && !confirm('「' + name + '」はもうあります。今の中身で上書きしますか？')) return;
+  if (hit) Object.assign(hit, { lines, adjust: !!ed.adjust || undefined, upd: now });
+  else { hit = { id: nextId('T', list, 4), name, lines, at: now }; if (ed.adjust) hit.adjust = true; list.push(hit); }
+  const ok = await saveTemplates(list, 'テンプレートを保存: ' + name);
+  if (!ok) return;
+  ed.tpl = hit.id;
+  renderTemplates();
+  $('en-msg').innerHTML = '<span class="ok">テンプレート「' + esc(name) + '」を保存しました。</span>';
+}
+async function deleteTemplate() {
+  const t = tplList().find((x) => x.id === ed.tpl);
+  if (!t || !confirm('テンプレート「' + t.name + '」を消しますか？\n入れた仕訳は変わりません。')) return;
+  const ok = await saveTemplates(tplList().filter((x) => x.id !== t.id), 'テンプレートを消す: ' + t.name);
+  if (!ok) return;
+  ed.tpl = null;
+  renderTemplates();
+  $('en-msg').innerHTML = '<span class="ok">テンプレート「' + esc(t.name) + '」を消しました。</span>';
+}
+function useTemplate(id) {
+  const t = tplList().find((x) => x.id === id);
+  if (!t) return;
+  if (ed.lines.some((l) => l.account || Number(l.amount) > 0) && !confirm('入れかけの中身を、テンプレート「' + t.name + '」に入れ替えますか？')) { renderTemplates(); return; }
+  ed = buildEd({ tpl: t, date: ed.date });
+  $('en-msg').innerHTML = '';
+  showEditor();
+  renderTemplates();
+}
+function setupEntry() {
+  $('tpl-pick').addEventListener('change', (e) => { if (e.target.value && $('busy').hidden) useTemplate(e.target.value); });
+  $('tpl-save').addEventListener('click', () => { if ($('busy').hidden) saveTemplate(); });
+  $('tpl-del').addEventListener('click', () => { if ($('busy').hidden) deleteTemplate(); });
 }
 
 // ---------- マスタ「口座と科目」（銀行・カードごとに、お金が出入りする科目） ----------
@@ -975,4 +1162,6 @@ function setupJournal() {
   setupJournalList();
   setupJournalEditor();
   setupJournalTab();
+  setupEntry();
+  setupIgnore();
 }

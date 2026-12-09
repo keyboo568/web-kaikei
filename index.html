@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.9.0">
+<link rel="stylesheet" href="style.css?v=0.10.0">
 </head>
 <body>
 <header>
@@ -32,7 +32,9 @@
       <button type="button" data-tab="import" class="on">取り込み</button>
       <button type="button" data-tab="list">未仕訳</button>
       <button type="button" data-tab="journal">仕訳</button>
+      <button type="button" data-tab="entry">仕訳入力</button>
       <button type="button" data-tab="report">レポート</button>
+      <button type="button" data-tab="analysis">分析</button>
       <button type="button" data-tab="master">マスタ</button>
     </nav>
 
@@ -57,6 +59,7 @@
       <div id="list-filter" class="filter">
         <label>銀行・カード <select id="f-account"></select></label>
         <label>月 <select id="f-month"></select></label>
+        <label><input id="f-ignored" type="checkbox"> 無視した明細を見る</label>
       </div>
       <p id="list-summary" class="muted"></p>
       <p id="list-msg"></p>
@@ -68,11 +71,23 @@
     <div id="tab-journal" hidden>
       <div class="filter">
         <label>月 <select id="jf-month"></select></label>
-        <button type="button" id="j-new" class="primary">＋ 仕訳を手で入れる</button>
+        <button type="button" id="j-new" class="primary">＋ 仕訳を手で入れる（「仕訳入力」タブ）</button>
       </div>
       <p id="jl-summary" class="muted"></p>
       <p id="jl-msg"></p>
       <div id="journals"></div>
+    </div>
+
+    <!-- 仕訳入力（レシートなどから手で入れる・テンプレート。v0.10.0） -->
+    <div id="tab-entry" hidden>
+      <div class="filter tpl-bar">
+        <label>テンプレート <select id="tpl-pick"></select></label>
+        <span id="tpl-count" class="muted"></span>
+        <button type="button" id="tpl-save" class="small">今の中身をテンプレートに保存</button>
+        <button type="button" id="tpl-del" class="small danger" hidden>このテンプレートを消す</button>
+      </div>
+      <p id="en-msg"></p>
+      <div id="entry-host" class="entry-host"></div>
     </div>
 
     <!-- レポート（試算表・月次推移・年度推移） -->
@@ -100,6 +115,19 @@
       </div>
       <p id="r-note" class="muted"></p>
       <div id="report" class="r-scroll"></div>
+    </div>
+
+    <!-- 分析（売上トレンド：移動年計・月の売上・前年同月、部門別。v0.10.0） -->
+    <div id="tab-analysis" hidden>
+      <nav id="a-kind" class="subtabs">
+        <button type="button" data-a="sales" class="on">売上トレンド</button>
+      </nav>
+      <div class="filter">
+        <label>どの月まで <select id="a-end"></select></label>
+        <label>部門 <select id="a-dept"></select></label>
+      </div>
+      <p id="a-note" class="muted"></p>
+      <div id="analysis"></div>
     </div>
 
     <!-- マスタ（勘定科目・小科目・取引先・部門・税区分） -->
@@ -173,12 +201,13 @@
 <!-- PDF（印刷）用。印刷のときだけこれを出す -->
 <div id="print"></div>
 
-<script src="formats.js?v=0.9.0"></script>
-<script src="master.js?v=0.9.0"></script>
-<script src="journal.js?v=0.9.0"></script>
-<script src="reports.js?v=0.9.0"></script>
-<script src="ledger.js?v=0.9.0"></script>
-<script src="bankcheck.js?v=0.9.0"></script>
-<script src="app.js?v=0.9.0"></script>
+<script src="formats.js?v=0.10.0"></script>
+<script src="master.js?v=0.10.0"></script>
+<script src="journal.js?v=0.10.0"></script>
+<script src="reports.js?v=0.10.0"></script>
+<script src="ledger.js?v=0.10.0"></script>
+<script src="bankcheck.js?v=0.10.0"></script>
+<script src="analysis.js?v=0.10.0"></script>
+<script src="app.js?v=0.10.0"></script>
 </body>
 </html>

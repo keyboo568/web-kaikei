@@ -219,7 +219,7 @@ button.danger { color: var(--ng); border-color: var(--ng); margin-left: auto; }
 #list-msg:empty, #jl-msg:empty { display: none; }
 #j-dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); padding: 16px 20px; width: min(1240px, 97vw); }
 #j-dialog::backdrop { background: rgba(0, 0, 0, .35); }
-#j-dialog h2 { margin: 0 0 8px; }
+#j-dialog h2, #j-form h2 { margin: 0 0 8px; }
 .j-stmt { margin: 4px 0; font-size: 14px; }
 .j-date { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 6px 0; }
 .j-scroll { overflow-x: auto; }
@@ -241,7 +241,7 @@ button.danger { color: var(--ng); border-color: var(--ng); margin-left: auto; }
 #j-rule p.muted { margin: 8px 0 2px; }
 .r-amt { width: auto; font-size: 13px; }
 .r-amt select { width: auto; }
-#j-dialog .actions { display: flex; gap: 8px; margin-top: 12px; }
+#j-form .actions { display: flex; gap: 8px; margin-top: 12px; }
 .j-date input { width: auto; }
 .j-date, .r-grid label { white-space: nowrap; }
 
@@ -345,3 +345,38 @@ body.report-on main { max-width: none; }
 .btable tr.bad th, .btable tr.bad td { color: var(--ng); background: rgba(198, 40, 40, .08); }
 .btable tr.good td:last-child { color: var(--ok); }
 .btable td.warn { color: var(--warn); background: rgba(154, 103, 0, .1); }
+
+/* v0.10.0 仕訳入力タブ・無視・分析 */
+.entry-host { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+.entry-host:empty { display: none; }
+.tpl-bar { align-items: center; }
+.tpl-bar select { min-width: 240px; }
+#list tr.ignored td { color: var(--muted); }
+.tag.ign { color: var(--muted); border-color: var(--muted); margin: 0 4px 0 0; display: inline-block; }
+.ops button.small { margin: 1px 2px; }
+:root { --s1: #257de0; --s2: #f47230; --grid: #e6e6e6; }
+@media (prefers-color-scheme: dark) { :root { --s1: #338ced; --s2: #e76624; --grid: #333; } }
+.a-charts { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 16px; }
+.a-chart { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; flex: 1 1 520px; max-width: 760px; }
+.a-chart h3 { margin: 0 0 4px; font-size: 14px; }
+.a-chart svg { display: block; width: 100%; height: auto; }
+.a-chart svg text { fill: var(--muted); font-size: 11px; }
+.a-chart svg .lbl { fill: var(--fg); font-size: 11px; }
+.a-chart svg .grid { stroke: var(--grid); stroke-width: 1; }
+.a-chart svg .s1 { stroke: var(--s1); fill: var(--s1); }
+.a-chart svg .s2 { stroke: var(--s2); fill: var(--s2); }
+.a-chart svg .ln { fill: none; }
+.a-chart svg circle.s1, .a-chart svg circle.s2 { stroke: var(--card); stroke-width: 2; }
+.a-chart svg .hit:hover { fill: rgba(0, 97, 254, .08); }
+.legend { display: flex; gap: 14px; font-size: 12px; margin: 2px 0 4px; }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+.legend i.s1 { background: var(--s1); }
+.legend i.s2 { background: var(--s2); }
+.legend i.dash { background: repeating-linear-gradient(90deg, var(--s2) 0 5px, transparent 5px 8px); }
+.atable td.up { color: var(--ok); }
+.atable td.down { color: var(--ng); }
+.atable tr.parent td { font-weight: bold; }
+.atable tr.child td.rname { padding-left: 24px; }
+.atable tr.on td { background: rgba(0, 97, 254, .08); }
+.atable svg { display: block; }
+.atable svg polyline { stroke: var(--s1); fill: none; stroke-width: 1.5; }
