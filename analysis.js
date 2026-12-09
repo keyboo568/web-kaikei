@@ -76,9 +76,9 @@ function niceTicks(lo, hi) {
   return t;
 }
 
-// 折れ線（移動年計。縦の目盛りは0から始めない：動きを見る図のため）
+// 折れ線（移動年計）
 // 移動年計が出る最初の月から「どの月まで」までを1本につなげ、横にスクロールして過去も見られる。最初は一番右（v0.10.1）
-// 縦の目盛りは左に固定し、見えている月の数字に合わせて付け直す（昔の大きな数字で今の動きがつぶれないように）
+// 縦の目盛りは左に置き、0円から全期間の最高値の1.3倍までで固定（スクロールしても変わらない。v0.10.4）
 // 表の12か月は薄く色を付ける
 // v0.10.2：前年の線をやめた。下に部門別（上の段の部門ごとに色を変えた線）を足し、2つの図は横のスクロールをそろえる
 const MAT = { H: 266, T: 14, B: 44, STEP: 52, PADL: 22, PADR: 24, AX: 62 };
@@ -94,15 +94,14 @@ function drawLine(id) {
   if (!c || !sc) return;
   const { months, series } = c, { H, T, B, STEP, PADL, AX } = MAT;
   const x = (i) => PADL + i * STEP;
-  // 見えている月（少し外も入れる）の数字で縦の目盛りを決める
-  const i0 = Math.max(0, Math.floor((sc.scrollLeft - PADL) / STEP)), i1 = Math.min(months.length - 1, Math.ceil((sc.scrollLeft + sc.clientWidth - PADL) / STEP));
-  const vals = series.flatMap((sr) => sr.vals.slice(i0, i1 + 1)).filter((v) => v != null);
+  // 縦の目盛りは固定：0円から、全期間でいちばん高い値の1.3倍まで（v0.10.4 代表者指示）
+  const vals = series.flatMap((sr) => sr.vals).filter((v) => v != null);
   if (!vals.length) return;
-  const ticks = niceTicks(Math.min(...vals), Math.max(...vals));
+  const lo = Math.min(0, ...vals), hi = Math.max(0, Math.max(...vals) * 1.3) || 1;
+  const ticks = niceTicks(lo, hi).filter((t) => t >= lo && t <= hi);
   const key = ticks.join(',');
   if (key === c.key) return;
   c.key = key;
-  const lo = ticks[0], hi = ticks[ticks.length - 1];
   const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo || 1);
   $(id + '-axis').innerHTML = ticks.map((t) => '<text x="' + (AX - 6) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + man(t) + '</text>').join('');
   const W = Number($(id).getAttribute('width'));
