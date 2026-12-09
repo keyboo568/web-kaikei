@@ -173,7 +173,7 @@ function monthChart(tr) {
   return s + '</svg>';
 }
 
-// 月ごとの表（月の売上・前年同月・増減・前年比・移動年計・移動年計の前年比）
+// 月ごとの表（月の売上・前年同月・増減・前年比・移動年計）。前年の移動年計の2行は v0.10.3 でやめた
 function trendTable(tr) {
   const row = (label, f, cls) => '<tr><td class="rname">' + label + '</td>' + tr.map((p) => { const [t, c] = f(p); return '<td class="num' + (c || '') + '">' + t + '</td>'; }).join('') + '</tr>';
   return '<div class="r-scroll"><table class="rtable atable"><thead><tr><th class="rname"></th>' + tr.map((p) => '<th class="num">' + p.m.replace('-', '/') + '</th>').join('') + '</tr></thead><tbody>'
@@ -182,8 +182,6 @@ function trendTable(tr) {
     + row('増減', (p) => [diffText(p.v, p.pv), upDown(p.v == null || p.pv == null ? null : p.v - p.pv)])
     + row('前年同月比', (p) => [rateText(rate(p.v, p.pv)), upDown(rate(p.v, p.pv))])
     + row('<b>移動年計</b>', (p) => ['<b>' + yen(p.mat) + '</b>'])
-    + row('前年の移動年計', (p) => [yen(p.pmat)])
-    + row('移動年計の前年比', (p) => [rateText(rate(p.mat, p.pmat)), upDown(rate(p.mat, p.pmat))])
     + '</tbody></table></div>';
 }
 
