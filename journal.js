@@ -333,7 +333,7 @@ async function saveOrReload(fn) {
   }
 }
 
-// ---------- 明細一覧から：確定・まとめて確定 ----------
+// ---------- 未仕訳タブから：確定・まとめて確定 ----------
 let drafts = new Map();        // 明細id → 候補
 const picked = new Set();      // まとめて確定で選んだ明細id
 
@@ -441,8 +441,21 @@ function refreshBulk() {
   $('list-bulk').innerHTML = bulkBar(ready);
 }
 
-// ---------- 仕訳の入力（小窓） ----------
-let ed = null; // { stmt, journal, from, date, lines, rule: { on, text, match, scope } }
+// ---------- 仕訳の入力（小窓）：借方を左、貸方を右に並べる ----------
+// ed.lines は仕訳の行（side が dr／cr）。ed.rows は画面の並び（1段に 借方1行・貸方1行）
+let ed = null; // { stmt, journal, from, date, lines, rows: [{ dr, cr }], rule: { on, text, match, scope } }
+
+// 借方の行と貸方の行を、上から順に左右に並べる
+function pairRows(lines) {
+  const dr = lines.filter((l) => l.side === 'dr'), cr = lines.filter((l) => l.side === 'cr');
+  const rows = [];
+  for (let k = 0; k < Math.max(dr.length, cr.length, 1); k++) rows.push({ dr: dr[k] || null, cr: cr[k] || null });
+  return rows;
+}
+// 画面の並び（上から、左→右）の順に仕訳の行を並べ直す
+function syncLines() {
+  ed.lines = ed.rows.flatMap((r) => [r.dr, r.cr]).filter(Boolean);
+}
 
 function openJournal({ stmt = null, journal = null } = {}) {
   if (!hasMasters()) { showError('マスタがまだ入っていないので、仕訳を入れられません。'); return; }
@@ -456,12 +469,12 @@ function openJournal({ stmt = null, journal = null } = {}) {
     else lines = [moneyLine(stmt), blankLine(counterSide(stmt), Math.abs(stmt.amount), stmt.desc)];
     date = stmt.date;
   } else {
-    lines = [blankLine('dr', null, ''), blankLine('cr', null, '')];
+    lines = [];
     date = today();
   }
   const rule = from && from.type === 'rule' ? (rulesF.data.rules || []).find((x) => x.id === from.id) : null;
   ed = {
-    stmt, journal, from, date, lines,
+    stmt, journal, from, date, lines, rows: pairRows(lines),
     rule: {
       on: !!stmt && !journal,
       text: rule ? rule.text : stmt ? keywordOf(stmt.desc) : '',
@@ -469,6 +482,7 @@ function openJournal({ stmt = null, journal = null } = {}) {
       scope: rule && rule.accounts && rule.accounts.length ? 'this' : 'any',
     },
   };
+  syncLines();
   $('j-title').textContent = journal ? '仕訳を見る・直す' : stmt ? '明細から仕訳を入れる' : '仕訳を手で入れる';
   $('j-error').textContent = '';
   $('j-delete').hidden = !journal;
@@ -485,27 +499,36 @@ function fillDatalists() {
 }
 function taxSelect(cur) {
   const list = mList('taxes').filter((t) => !t.unused || t.id === cur);
-  return '<option value=""></option>' + list.map((t) => '<option value="' + t.id + '"' + (t.id === cur ? ' selected' : '') + '>' + esc(t.short || t.name) + '</option>').join('');
+  return '<option value="">（税区分）</option>' + list.map((t) => '<option value="' + t.id + '"' + (t.id === cur ? ' selected' : '') + '>' + esc(t.short || t.name) + '</option>').join('');
 }
 
-function lineRow(l, i) {
-  const lock = l.money && ed.stmt;
+// 片側（借方または貸方）の入力欄。上の段：科目・小科目・金額、下の段：取引先・部門・税区分（・事業区分）
+function halfHtml(l, side) {
+  const lock = !!(l && l.money && ed.stmt);
   const dis = lock ? ' disabled' : '';
-  const a = accById(l.account);
+  const a = l ? accById(l.account) : null;
   const subs = a ? a.subs.filter((s) => !s.unused || s.id === l.sub) : [];
-  const p = partnerById(l.partner), d = deptById(l.dept);
-  const showBiz = a && groupOf(a.cat) === '収益';
-  return '<tr data-i="' + i + '"' + (lock ? ' class="money"' : '') + '>'
-    + '<td><select data-k="side"' + dis + '><option value="dr"' + (l.side === 'dr' ? ' selected' : '') + '>借方</option><option value="cr"' + (l.side === 'cr' ? ' selected' : '') + '>貸方</option></select></td>'
-    + '<td><input data-k="account" list="dl-acc" value="' + esc(a ? a.name : '') + '"' + dis + ' autocomplete="off"></td>'
-    + '<td><select data-k="sub"' + dis + '><option value=""></option>' + subs.map((s) => '<option value="' + s.id + '"' + (s.id === l.sub ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select></td>'
-    + '<td><input data-k="partner" list="dl-partner" value="' + esc(p ? p.name : '') + '" autocomplete="off"></td>'
-    + '<td><input data-k="dept" list="dl-dept" value="' + esc(d ? deptLabel(d) : '') + '" autocomplete="off"></td>'
-    + '<td><select data-k="tax">' + taxSelect(l.tax) + '</select></td>'
-    + '<td>' + (showBiz || l.biz ? '<select data-k="biz"><option value=""></option>' + BIZ.map((b) => '<option' + (b === l.biz ? ' selected' : '') + '>' + b + '</option>').join('') + '</select>' : '') + '</td>'
-    + '<td><input data-k="amount" type="number" min="1" step="1" value="' + (l.amount == null ? '' : esc(l.amount)) + '"' + dis + '></td>'
-    + '<td><input data-k="memo" value="' + esc(l.memo || '') + '" autocomplete="off"></td>'
-    + '<td>' + (lock ? '' : '<button type="button" class="link" data-del="' + i + '">消す</button>') + '</td></tr>';
+  const p = l ? partnerById(l.partner) : null, d = l ? deptById(l.dept) : null;
+  const showBiz = (a && groupOf(a.cat) === '収益') || (l && l.biz);
+  return '<td class="half ' + side + (lock ? ' money' : '') + '" data-side="' + side + '">'
+    + '<div class="h1">'
+    + '<input data-k="account" list="dl-acc" placeholder="科目" value="' + esc(a ? a.name : '') + '"' + dis + ' autocomplete="off">'
+    + '<select data-k="sub"' + dis + '><option value="">' + (subs.length ? '（小科目）' : '') + '</option>'
+    + subs.map((s) => '<option value="' + s.id + '"' + (s.id === l.sub ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('') + '</select>'
+    + '<input data-k="amount" type="number" min="1" step="1" placeholder="金額" value="' + (l && l.amount != null ? esc(l.amount) : '') + '"' + dis + '>'
+    + '</div><div class="h2">'
+    + '<input data-k="partner" list="dl-partner" placeholder="取引先" value="' + esc(p ? p.name : '') + '" autocomplete="off">'
+    + '<input data-k="dept" list="dl-dept" placeholder="部門" value="' + esc(d ? deptLabel(d) : '') + '" autocomplete="off">'
+    + '<select data-k="tax">' + taxSelect(l ? l.tax : '') + '</select>'
+    + (showBiz ? '<select data-k="biz"><option value="">（事業区分）</option>' + BIZ.map((b) => '<option' + (l && b === l.biz ? ' selected' : '') + '>' + b + '</option>').join('') + '</select>' : '')
+    + '</div></td>';
+}
+function rowHtml(r, ri) {
+  const memo = (r.dr && r.dr.memo) || (r.cr && r.cr.memo) || '';
+  const onlyMoney = [r.dr, r.cr].some((l) => l && l.money && ed.stmt) && ![r.dr, r.cr].some((l) => l && !l.money);
+  return '<tr data-r="' + ri + '">' + halfHtml(r.dr, 'dr') + halfHtml(r.cr, 'cr')
+    + '<td class="memo"><input data-k="memo" placeholder="摘要" value="' + esc(memo) + '" autocomplete="off"></td>'
+    + '<td>' + (onlyMoney ? '' : '<button type="button" class="link" data-del="' + ri + '">消す</button>') + '</td></tr>';
 }
 
 function renderEditor() {
@@ -521,7 +544,7 @@ function renderEditor() {
   }
   $('j-head').innerHTML = head;
   $('j-date').value = ed.date;
-  $('j-lines').innerHTML = ed.lines.map(lineRow).join('');
+  $('j-lines').innerHTML = ed.rows.map(rowHtml).join('');
   renderTotals();
   renderRuleBox();
 }
@@ -538,7 +561,7 @@ function renderRuleBox() {
   if (!ed.stmt) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   const R = ed.rule;
-  const counter = ed.lines.map((l, i) => [l, i]).filter(([l]) => !l.money);
+  const counter = ed.lines.map((l, i) => [l, i]).filter(([l]) => !l.money && l.account);
   const acc = F.accountById(ed.stmt.account);
   let h = '<label class="check"><input type="checkbox" id="r-on"' + (R.on ? ' checked' : '') + '> 次から同じにする（ルールを作る）</label>';
   if (R.on) {
@@ -548,16 +571,15 @@ function renderRuleBox() {
       + '<label>口座 <select id="r-scope"><option value="any"' + (R.scope === 'any' ? ' selected' : '') + '>どの口座でも</option><option value="this"' + (R.scope === 'this' ? ' selected' : '') + '>' + esc(acc ? acc.name : '') + 'だけ</option></select></label>'
       + '</div>';
     if (counter.length > 1) {
-      h += '<p class="muted">次からの金額：</p><table class="r-amt"><tbody>' + counter.map(([l, i]) => '<tr><td>' + esc(accLabel(l.account, l.sub)) + '</td><td><select data-amt="' + i + '">'
+      h += '<p class="muted">次からの金額：</p><table class="r-amt"><tbody>' + counter.map(([l, i]) => '<tr><td>' + (l.side === 'dr' ? '借方' : '貸方') + '　' + esc(accLabel(l.account, l.sub)) + '</td><td><select data-amt="' + i + '">'
         + Object.entries(AMT_LABEL).map(([k, v]) => '<option value="' + k + '"' + (k === (l.amt || 'fixed') ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></td></tr>').join('') + '</tbody></table>';
     }
   }
   box.innerHTML = h;
 }
 
-// 入力欄の値を ed.lines に入れる（名前 → id）
-function readField(i, k, el) {
-  const l = ed.lines[i];
+// 入力欄の値を行に入れる（名前 → id）
+function readField(l, k, el) {
   const v = el.value.trim();
   el.classList.remove('bad');
   if (k === 'account') {
@@ -582,8 +604,36 @@ function readField(i, k, el) {
     return;
   }
   if (k === 'amount') { l.amount = v === '' ? null : Number(v); l.amt = 'fixed'; return 'totals'; }
-  if (k === 'side') { l.side = v; return 'totals'; }
-  l[k] = v; // tax・biz・memo
+  l[k] = v; // tax・biz
+}
+
+// 空いている側に入れ始めたら、その側の行を作る。差額があれば金額に入れておく（「残り」にする）
+function newLineIn(row, side, tr) {
+  const memo = tr.querySelector('input[data-k="memo"]').value.trim() || (ed.stmt ? ed.stmt.desc : '');
+  const l = blankLine(side, null, memo);
+  row[side] = l;
+  syncLines();
+  for (const x of ed.lines) if (!x.money && x !== l) x.amt = 'fixed';
+  settleRest(ed.lines);
+  if (!(l.amount > 0)) l.amount = null;
+  return l;
+}
+function renderRow(ri, focusK, focusSide) {
+  const tbody = $('j-lines');
+  const tr = tbody.querySelector('tr[data-r="' + ri + '"]');
+  tr.outerHTML = rowHtml(ed.rows[ri], ri);
+  if (!focusK) return;
+  const f = tbody.querySelector('tr[data-r="' + ri + '"] td.half.' + focusSide + ' [data-k="' + focusK + '"]');
+  if (f && !f.disabled) f.focus();
+}
+// 「残り」の行の金額を合わせ直して、その欄にも出す
+function refreshRest() {
+  const R = ed.lines.find((l) => l.amt === 'rest' && !l.money);
+  if (!R) return;
+  settleRest(ed.lines);
+  const ri = ed.rows.findIndex((r) => r.dr === R || r.cr === R);
+  const inp = $('j-lines').querySelector('tr[data-r="' + ri + '"] td.half.' + R.side + ' input[data-k="amount"]');
+  if (inp) inp.value = R.amount == null ? '' : R.amount;
 }
 
 function setupJournalEditor() {
@@ -591,47 +641,53 @@ function setupJournalEditor() {
   tbody.addEventListener('change', (e) => {
     const el = e.target, k = el.dataset.k, tr = el.closest('tr');
     if (!k || !tr) return;
-    const i = Number(tr.dataset.i);
-    const what = readField(i, k, el);
-    if (what === 'row') {
+    const ri = Number(tr.dataset.r), row = ed.rows[ri];
+    if (k === 'memo') { for (const l of [row.dr, row.cr]) if (l) l.memo = el.value.trim(); return; }
+    const side = el.closest('td.half').dataset.side;
+    let l = row[side], created = false;
+    if (!l) {
+      if (!el.value.trim()) return;
+      l = newLineIn(row, side, tr);
+      created = true;
+    }
+    const what = readField(l, k, el);
+    if (what === 'row' || created) {
       // 行を描き直したあと、次の欄から入力を続けられるようにする
-      const fields = [...tr.querySelectorAll('input,select')];
-      const nextK = (fields[fields.indexOf(el) + 1] || {}).dataset;
-      tr.outerHTML = lineRow(ed.lines[i], i);
+      const fields = [...el.closest('td.half').querySelectorAll('input,select')];
+      const next = fields[fields.indexOf(el) + 1];
+      renderRow(ri, next ? next.dataset.k : null, side);
       renderRuleBox();
-      const nt = tbody.querySelector('tr[data-i="' + i + '"]');
-      const nf = nextK && nt && nt.querySelector('[data-k="' + nextK.k + '"]');
-      if (nf && !nf.disabled) nf.focus();
     }
     renderTotals();
   });
   tbody.addEventListener('input', (e) => {
     const el = e.target;
     if (el.dataset.k !== 'amount') return;
-    readField(Number(el.closest('tr').dataset.i), 'amount', el);
-    // ほかの行の金額を変えたら、「残り」の行を合わせ直す
-    const R = ed.lines.find((l) => l.amt === 'rest' && !l.money);
-    if (R) {
-      settleRest(ed.lines);
-      const inp = tbody.querySelector('tr[data-i="' + ed.lines.indexOf(R) + '"] input[data-k="amount"]');
-      if (inp) inp.value = R.amount == null ? '' : R.amount;
-    }
+    const tr = el.closest('tr'), row = ed.rows[Number(tr.dataset.r)];
+    const side = el.closest('td.half').dataset.side;
+    let l = row[side];
+    if (!l) { if (el.value === '') return; l = newLineIn(row, side, tr); }
+    readField(l, 'amount', el);
+    refreshRest(); // ほかの行の金額を変えたら、「残り」の行を合わせ直す
     renderTotals();
   });
   tbody.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-del]');
     if (!b) return;
-    ed.lines.splice(Number(b.dataset.del), 1);
+    const ri = Number(b.dataset.del), row = ed.rows[ri];
+    // お金の側の行は消さない（明細から作った仕訳）
+    for (const s of ['dr', 'cr']) if (row[s] && !(row[s].money && ed.stmt)) row[s] = null;
+    if (!row.dr && !row.cr) ed.rows.splice(ri, 1);
+    if (!ed.rows.length) ed.rows.push({ dr: null, cr: null });
+    syncLines();
     renderEditor();
   });
   $('j-add').addEventListener('click', () => {
-    const side = ed.stmt ? counterSide(ed.stmt) : (sums(ed.lines).dr > sums(ed.lines).cr ? 'cr' : 'dr');
-    // 足した行を「残り」にする（前の行の金額を入れると、足した行に差額が入る）
-    for (const l of ed.lines) if (!l.money) l.amt = 'fixed';
-    ed.lines.push(blankLine(side, null, ed.stmt ? ed.stmt.desc : ''));
-    settleRest(ed.lines);
-    if (!(ed.lines[ed.lines.length - 1].amount > 0)) ed.lines[ed.lines.length - 1].amount = null;
+    ed.rows.push({ dr: null, cr: null });
     renderEditor();
+    const side = ed.stmt ? counterSide(ed.stmt) : (sums(ed.lines).dr > sums(ed.lines).cr ? 'cr' : 'dr');
+    const f = tbody.querySelector('tr[data-r="' + (ed.rows.length - 1) + '"] td.half.' + side + ' input[data-k="account"]');
+    if (f) f.focus();
   });
   $('j-date').addEventListener('change', (e) => { ed.date = e.target.value; });
   $('j-rule').addEventListener('change', (e) => {
@@ -647,16 +703,22 @@ function setupJournalEditor() {
   $('j-delete').addEventListener('click', deleteEditor);
 }
 
+// 何も入れていない側（科目も金額も無い）は、保存のときに捨てる
+function dropBlank() {
+  const blank = (l) => l && !l.money && !l.account && !(Number(l.amount) > 0);
+  for (const r of ed.rows) for (const s of ['dr', 'cr']) if (blank(r[s])) r[s] = null;
+  syncLines();
+}
+
 function checkEditor() {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ed.date || '')) return '日付を入れてください';
   if (ed.date < F.START_DATE) return '記帳開始（' + ymd(F.START_DATE) + '）より前の日付は入れられません';
   if (document.querySelector('#j-lines .bad')) return '赤い欄の名前がマスタにありません。候補から選んでください';
-  if (ed.lines.length < 2) return '2行以上入れてください';
   for (const l of ed.lines) {
-    if (!l.account) return '科目が空の行があります';
+    if (!l.account) return '科目が空の欄があります';
     if (!(Number.isInteger(Number(l.amount)) && Number(l.amount) > 0)) return '金額は1円以上の整数で入れてください';
   }
-  if (!ed.lines.some((l) => l.side === 'dr') || !ed.lines.some((l) => l.side === 'cr')) return '借方と貸方の両方に行が要ります';
+  if (!ed.lines.some((l) => l.side === 'dr') || !ed.lines.some((l) => l.side === 'cr')) return '借方と貸方の両方を入れてください';
   const t = sums(ed.lines);
   if (t.dr !== t.cr) return '借方と貸方の合計が合いません（差額 ' + yen(Math.abs(t.dr - t.cr)) + '円）';
   if (ed.stmt && ed.rule.on && !norm(ed.rule.text)) return '「次から同じにする」の摘要の文字を入れてください';
@@ -691,6 +753,7 @@ function rulesWith(stmt, lines) {
 }
 
 async function saveEditor() {
+  dropBlank();
   const msg = checkEditor();
   $('j-error').textContent = msg;
   if (msg) return;

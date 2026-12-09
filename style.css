@@ -223,22 +223,11 @@ button.danger { color: var(--ng); border-color: var(--ng); margin-left: auto; }
 .j-stmt { margin: 4px 0; font-size: 14px; }
 .j-date { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 6px 0; }
 .j-scroll { overflow-x: auto; }
-.j-table { font-size: 13px; min-width: 1060px; }
+.j-table { font-size: 13px; min-width: 1080px; }
 .j-table td { padding: 3px 3px; }
 .j-table input, .j-table select, .j-date input, #j-rule input, #j-rule select {
   font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--fg); width: 100%;
 }
-.j-table td:nth-child(1) { width: 64px; }
-.j-table td:nth-child(2) { width: 140px; }
-.j-table td:nth-child(3) { width: 140px; }
-.j-table td:nth-child(4) { width: 130px; }
-.j-table td:nth-child(5) { width: 150px; }
-.j-table td:nth-child(6) { width: 110px; }
-.j-table td:nth-child(7) { width: 72px; }
-.j-table td:nth-child(8) { width: 96px; }
-.j-table td:nth-child(8) input { text-align: right; }
-.j-table td:last-child { width: 36px; }
-.j-table tr.money td { background: rgba(0, 97, 254, .05); }
 .j-table input:disabled, .j-table select:disabled { color: var(--fg); opacity: .8; }
 .j-table input.bad { border-color: var(--ng); background: rgba(198, 40, 40, .08); }
 .j-foot { display: flex; gap: 16px; align-items: center; margin: 6px 0; font-size: 14px; }
@@ -255,3 +244,15 @@ button.danger { color: var(--ng); border-color: var(--ng); margin-left: auto; }
 #j-dialog .actions { display: flex; gap: 8px; margin-top: 12px; }
 .j-date input { width: auto; }
 .j-date, .r-grid label { white-space: nowrap; }
+
+/* v0.6.1 仕訳の入力：借方を左、貸方を右 */
+.j-table th.dr, .j-table th.cr { width: 41%; }
+.j-table td.half { padding: 5px 6px; }
+.j-table td.half.dr { border-right: 2px solid var(--line); }
+.j-table td.half.money { background: rgba(0, 97, 254, .05); }
+.j-table td.half .h1, .j-table td.half .h2 { display: flex; gap: 4px; }
+.j-table td.half .h2 { margin-top: 4px; }
+.j-table td.half .h1 > * , .j-table td.half .h2 > * { flex: 1 1 0; min-width: 0; }
+.j-table td.half input[data-k="amount"] { flex: 0 0 96px; text-align: right; }
+.j-table td.memo { vertical-align: top; padding-top: 5px; }
+.j-table td:last-child { width: 36px; vertical-align: top; padding-top: 8px; }

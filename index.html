@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.6.0">
+<link rel="stylesheet" href="style.css?v=0.6.1">
 </head>
 <body>
 <header>
@@ -30,7 +30,7 @@
   <section id="main" hidden>
     <nav id="tabs">
       <button type="button" data-tab="import" class="on">取り込み</button>
-      <button type="button" data-tab="list">明細一覧</button>
+      <button type="button" data-tab="list">未仕訳</button>
       <button type="button" data-tab="journal">仕訳</button>
       <button type="button" data-tab="master">マスタ</button>
     </nav>
@@ -51,16 +51,11 @@
 
     </div>
 
-    <!-- 明細一覧（未仕訳リスト） -->
+    <!-- 未仕訳（仕訳がまだの明細） -->
     <div id="tab-list" hidden>
       <div id="list-filter" class="filter">
         <label>銀行・カード <select id="f-account"></select></label>
         <label>月 <select id="f-month"></select></label>
-        <label>表示 <select id="f-state">
-          <option value="todo">未仕訳だけ</option>
-          <option value="done">仕訳済みだけ</option>
-          <option value="all">すべて</option>
-        </select></label>
       </div>
       <p id="list-summary" class="muted"></p>
       <p id="list-msg"></p>
@@ -120,7 +115,7 @@
     <label class="j-date">日付 <input id="j-date" type="date"></label>
     <div class="j-scroll">
       <table class="j-table">
-        <thead><tr><th></th><th>科目</th><th>小科目</th><th>取引先</th><th>部門</th><th>税区分</th><th>事業区分</th><th>金額</th><th>摘要</th><th></th></tr></thead>
+        <thead><tr><th class="dr">借方</th><th class="cr">貸方</th><th>摘要</th><th></th></tr></thead>
         <tbody id="j-lines"></tbody>
       </table>
     </div>
@@ -146,9 +141,9 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.6.0"></script>
-<script src="master.js?v=0.6.0"></script>
-<script src="journal.js?v=0.6.0"></script>
-<script src="app.js?v=0.6.0"></script>
+<script src="formats.js?v=0.6.1"></script>
+<script src="master.js?v=0.6.1"></script>
+<script src="journal.js?v=0.6.1"></script>
+<script src="app.js?v=0.6.1"></script>
 </body>
 </html>
