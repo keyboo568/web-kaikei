@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.7.3">
+<link rel="stylesheet" href="style.css?v=0.8.0">
 </head>
 <body>
 <header>
@@ -85,10 +85,16 @@
         <button type="button" data-kind="tb">試算表</button>
         <button type="button" data-kind="month" class="on">月次推移</button>
         <button type="button" data-kind="year">年度推移</button>
+        <button type="button" data-kind="gl">総勘定元帳</button>
+        <button type="button" data-kind="sl">補助元帳</button>
       </nav>
       <div class="filter">
         <label>年度 <select id="r-fy"></select></label>
         <label>部門 <select id="r-dept"></select></label>
+        <label hidden>科目 <select id="r-acc"></select></label>
+        <label hidden>小科目 <select id="r-sub"></select></label>
+        <button type="button" id="r-pdf" class="small">この表をPDF</button>
+        <button type="button" id="r-pdf-all" class="small" hidden>全科目をPDF</button>
       </div>
       <p id="r-note" class="muted"></p>
       <div id="report" class="r-scroll"></div>
@@ -133,6 +139,7 @@
     <h2 id="j-title"></h2>
     <div id="j-head"></div>
     <label class="j-date">日付 <input id="j-date" type="date"></label>
+    <label class="j-adj"><input id="j-adjust" type="checkbox"> 決算整理仕訳（レポートの「決算」の列に入れる）</label>
     <div class="j-scroll">
       <table class="j-table">
         <thead><tr><th class="dr">借方<div class="cap"><span>科目</span><span>小科目</span><span class="amt">金額</span></div><div class="cap"><span>取引先</span><span>部門</span><span>税区分</span></div></th><th class="cr">貸方<div class="cap"><span>科目</span><span>小科目</span><span class="amt">金額</span></div><div class="cap"><span>取引先</span><span>部門</span><span>税区分</span></div></th><th>摘要</th><th></th></tr></thead>
@@ -161,10 +168,14 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.7.3"></script>
-<script src="master.js?v=0.7.3"></script>
-<script src="journal.js?v=0.7.3"></script>
-<script src="reports.js?v=0.7.3"></script>
-<script src="app.js?v=0.7.3"></script>
+<!-- PDF（印刷）用。印刷のときだけこれを出す -->
+<div id="print"></div>
+
+<script src="formats.js?v=0.8.0"></script>
+<script src="master.js?v=0.8.0"></script>
+<script src="journal.js?v=0.8.0"></script>
+<script src="reports.js?v=0.8.0"></script>
+<script src="ledger.js?v=0.8.0"></script>
+<script src="app.js?v=0.8.0"></script>
 </body>
 </html>

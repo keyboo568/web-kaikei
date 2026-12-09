@@ -140,7 +140,7 @@ function deptMatch(sel) {
 }
 
 // ---------- 表の数字を作る ----------
-const rState = { kind: 'month', fy: null, dept: '', part: 'pl', open: new Set() };   // 最初はPLの月次推移（v0.7.3）
+const rState = { kind: 'month', fy: null, dept: '', part: 'pl', open: new Set(), acc: '', sub: undefined };   // 最初はPLの月次推移（v0.7.3）
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 
 // 1年分を、表の列に直す。kind = tb（期首・増減・期末）／month（12か月＋決算＋合計）／year（1列）
@@ -244,6 +244,14 @@ function renderReport() {
     }).join('');
   for (const b of document.querySelectorAll('#r-part button')) b.classList.toggle('on', b.dataset.part === rState.part);
   for (const b of document.querySelectorAll('#r-kind button')) b.classList.toggle('on', b.dataset.kind === rState.kind);
+  // 総勘定元帳・補助元帳は ledger.js で描く（v0.8.0）
+  if (rState.kind === 'gl' || rState.kind === 'sl') { renderLedger(); return; }
+  $('r-part').hidden = false;
+  $('r-dept').closest('label').hidden = false;
+  $('r-acc').closest('label').hidden = true;
+  $('r-sub').closest('label').hidden = true;
+  $('r-pdf-all').hidden = true;
+  $('r-pdf').textContent = 'この表をPDF';
 
   const kind = rState.kind, isBs = rState.part === 'bs';
   const fys = kind === 'year' ? years : [rState.fy];

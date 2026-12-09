@@ -295,3 +295,48 @@ body.report-on main { max-width: none; }
 .r-scroll.wide .rtable th, .r-scroll.wide .rtable td { padding: 3px 5px; }
 .r-scroll.wide .rtable .rname { min-width: 9em; font-size: 12px; }
 .r-scroll.wide .rtable tr.subrow .rname, .r-scroll.wide .rtable tr.subrow td { font-size: 11px; }
+
+/* v0.8.0：総勘定元帳・補助元帳（MFの形） */
+.ltitle { font-size: 15px; margin: 8px 0 4px; }
+.ltable { width: 100%; font-size: 13px; }
+.ltable th, .ltable td { padding: 3px 6px; vertical-align: top; }
+.ltable th.num { text-align: right; }
+.ltable td.num { white-space: nowrap; }
+.ltable .lno, .ltable .ldate { white-space: nowrap; color: var(--muted); }
+.ltable .lmemo { word-break: break-all; }
+.ltable tr.lrow { cursor: pointer; }
+.ltable tr.lrow:hover td { background: rgba(0, 120, 255, 0.06); }
+.ltable tr.lsum td { font-weight: 600; background: var(--bg, #f4f4f2); }
+.ltable .ladj, .adjtag { display: inline-block; font-size: 11px; color: #a15c00; }
+.j-adj { display: block; margin: 4px 0 8px; font-size: 13px; }
+.filter button.small { margin-left: 4px; }
+
+/* PDF（印刷）：#print の中だけを出す。元帳はA4たて、推移表はA4よこ */
+#print { display: none; }
+@media print {
+  @page { size: A4 portrait; margin: 12mm 10mm 14mm; @bottom-center { content: counter(page) " / " counter(pages); font-size: 8pt; } }
+  @page wide { size: A4 landscape; }
+  body.printing { background: #fff; }
+  body.printing > *:not(#print) { display: none !important; }
+  body.printing #print { display: block; color: #000; }
+  #print .pg { break-after: page; }
+  #print .pg:last-child { break-after: auto; }
+  #print .pg.wide { page: wide; }
+  #print table { width: 100%; border-collapse: collapse; font-size: 8pt; min-width: 0; }
+  #print thead { display: table-header-group; }
+  #print tr { break-inside: avoid; }
+  #print th, #print td { border-bottom: 0.5pt solid #bbb; padding: 2px 4px; background: none !important; color: #000 !important; position: static; }
+  #print td.num, #print th.num { text-align: right; white-space: nowrap; }
+  #print tr.phead th { border: none; padding: 0 0 6px; font-weight: 400; }
+  #print .ph { display: flex; justify-content: space-between; align-items: flex-end; font-size: 8pt; }
+  #print .ph-c { text-align: center; font-size: 10pt; }
+  #print .ph-c b { font-size: 13pt; letter-spacing: 0.2em; }
+  #print .ph-l, #print .ph-r { width: 30%; }
+  #print .ph-r { text-align: right; }
+  #print tr.lsum td, #print tr.cat th, #print tr.cat td, #print tr.profit th, #print tr.profit td { font-weight: 700; }
+  #print .ladj { color: #000; font-size: 7pt; }
+  #print .rname { min-width: 0; font-size: 8pt; }
+  #print tr.subrow .rname { padding-left: 16px; }
+  #print table tr th, #print table tr td { font-size: 8pt; }
+}
+.subtabs[hidden] { display: none; }

@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.7.3';
+const VERSION = '0.8.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -203,6 +203,7 @@ async function loadAll() {
     Promise.all(stFiles.map(([t]) => readBlobText(t.sha))),
     loadMasters(tree),
     loadJournalData(tree),
+    loadSettings(tree),
   ]);
   sources = src ? { data: JSON.parse(srcText), sha: src.sha } : { data: { files: {} }, sha: null };
   stmts = {};
@@ -625,6 +626,7 @@ function init() {
   setupMaster();
   setupJournal();
   setupReport();
+  setupLedger();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();

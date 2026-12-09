@@ -218,11 +218,13 @@ function cleanLine(l) {
   if (l.money) o.money = true;
   return o;
 }
-function makeJournal(base, date, lines, stmtIds, now) {
-  return {
+function makeJournal(base, date, lines, stmtIds, now, adjust) {
+  const j = {
     id: base ? base.id : crypto.randomUUID(), date, lines: lines.map(cleanLine), stmts: stmtIds,
     src: stmtIds.length ? 'stmt' : 'manual', at: base ? base.at : now, upd: now,
   };
+  if (adjust) j.adjust = true;   // 決算整理仕訳（レポートの「決算」の列・元帳の【決算整理計】に入る。v0.8.0）
+  return j;
 }
 
 // ---------- 保存（1回のコミット） ----------
@@ -502,6 +504,7 @@ function openJournal({ stmt = null, journal = null } = {}) {
   $('j-title').textContent = journal ? '仕訳を見る・直す' : stmt ? '明細から仕訳を入れる' : '仕訳を手で入れる';
   $('j-error').textContent = '';
   $('j-delete').hidden = !journal;
+  $('j-adjust').checked = !!(journal && journal.adjust);
   fillDatalists();
   renderEditor();
   $('j-dialog').showModal();
@@ -865,7 +868,7 @@ async function saveEditor() {
   if (msg) return;
   const now = new Date().toISOString();
   const stmtIds = ed.journal ? ed.journal.stmts || [] : ed.stmt ? [ed.stmt.id] : [];
-  const j = makeJournal(ed.journal, ed.date, ed.lines, stmtIds, now);
+  const j = makeJournal(ed.journal, ed.date, ed.lines, stmtIds, now, $('j-adjust').checked);
   const rules = ed.stmt && ed.rule.on ? rulesWith(ed.stmt, ed.lines) : null;
   const label = ed.stmt ? ed.stmt.desc : (ed.lines[0].memo || '');
   const ok = await saveOrReload(() => saveBatch({ put: [j], del: [], rules },
@@ -914,7 +917,7 @@ function renderJournals() {
     + list.map((j) => {
       const memos = [...new Set(j.lines.map((l) => l.memo).filter(Boolean))];
       return '<tr class="tap" data-jid="' + j.id + '"><td>' + ymd(j.date) + '</td><td>' + side(j, 'dr') + '</td><td>' + side(j, 'cr') + '</td><td class="name">' + memos.map(esc).join('<br>')
-        + (j.src === 'manual' ? '<div class="muted">手入力</div>' : '') + '</td><td><button type="button" class="small" data-jid="' + j.id + '">見る・直す</button></td></tr>';
+        + (j.adjust ? '<div class="adjtag">決算整理</div>' : '') + (j.src === 'manual' ? '<div class="muted">手入力</div>' : '') + '</td><td><button type="button" class="small" data-jid="' + j.id + '">見る・直す</button></td></tr>';
     }).join('') + '</tbody></table>';
 }
 function setupJournalTab() {
