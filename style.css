@@ -380,3 +380,10 @@ body.report-on main { max-width: none; }
 .atable tr.on td { background: rgba(0, 97, 254, .08); }
 .atable svg { display: block; }
 .atable svg polyline { stroke: var(--s1); fill: none; stroke-width: 1.5; }
+/* v0.10.1 移動年計の横スクロール */
+.a-scrollwrap { display: flex; }
+.a-scrollwrap .a-axis { flex: 0 0 auto; }
+.a-scroll { overflow-x: auto; flex: 1 1 auto; min-width: 0; }
+.a-chart .a-scroll svg { width: auto; max-width: none; }
+.a-chart svg .band { fill: rgba(0, 97, 254, .06); }
+.a-chart svg.a-axis { width: auto; }

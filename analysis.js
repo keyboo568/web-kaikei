@@ -43,7 +43,7 @@ function salesOf(data, sel) {
   return out;
 }
 // end の月までの12か月（古い順）と、それぞれの値・前年同月・移動年計・前年の移動年計
-function trendOf(data, mm, end) {
+function trendOf(data, mm, end, n = 12) {
   const val = (m) => (data.has.has(m) ? mm.get(m) || 0 : null);
   const mat = (m) => {   // 移動年計：m までの12か月の合計（12か月そろわなければ出さない）
     let s = 0;
@@ -51,7 +51,7 @@ function trendOf(data, mm, end) {
     return s;
   };
   const months = [];
-  for (let i = 11; i >= 0; i--) months.push(addMonth(end, -i));
+  for (let i = n - 1; i >= 0; i--) months.push(addMonth(end, -i));
   return months.map((m) => ({ m, v: val(m), pv: val(addMonth(m, -12)), mat: mat(m), pmat: mat(addMonth(m, -12)) }));
 }
 
@@ -77,33 +77,75 @@ function niceTicks(lo, hi) {
 }
 
 // 折れ線（移動年計。今年＝実線、前年＝点線。縦の目盛りは0から始めない：動きを見る図のため）
-function matChart(tr) {
-  const W = 720, H = 250, L = 64, R = 70, T = 14, B = 28;
-  const vals = tr.flatMap((p) => [p.mat, p.pmat]).filter((x) => x != null);
-  if (!vals.length) return '<p class="muted">移動年計を出すには、12か月分の数字が要ります。</p>';
+// 移動年計が出る最初の月から「どの月まで」までを1本につなげ、横にスクロールして過去も見られる。最初は一番右（v0.10.1）
+// 縦の目盛りは左に固定し、見えている月の数字に合わせて付け直す（昔の大きな数字で今の動きがつぶれないように）
+// 表の12か月は薄く色を付ける
+const MAT = { H: 250, T: 14, B: 28, STEP: 52, PADL: 22, PADR: 56, AX: 62 };
+let matTr = null, matKey = '';
+function matChart(all) {
+  const i = all.findIndex((p) => p.mat != null);
+  matTr = i < 0 ? null : all.slice(i);
+  matKey = '';
+  if (!matTr) return '<p class="muted">移動年計を出すには、12か月分の数字が要ります。</p>';
+  const W = MAT.PADL + MAT.STEP * (matTr.length - 1) + MAT.PADR;
+  return '<div class="a-scrollwrap"><svg class="a-axis" id="a-mat-axis" width="' + MAT.AX + '" height="' + MAT.H + '" viewBox="0 0 ' + MAT.AX + ' ' + MAT.H + '" aria-hidden="true"></svg>'
+    + '<div class="a-scroll" id="a-mat-scroll"><svg id="a-mat" width="' + W + '" height="' + MAT.H + '" viewBox="0 0 ' + W + ' ' + MAT.H + '" role="img" aria-label="移動年計の推移"></svg></div></div>';
+}
+function drawMat() {
+  const sc = $('a-mat-scroll');
+  if (!sc || !matTr) return;
+  const tr = matTr, { H, T, B, STEP, PADL, AX } = MAT;
+  const x = (i) => PADL + i * STEP;
+  // 見えている月（少し外も入れる）の数字で縦の目盛りを決める
+  const i0 = Math.max(0, Math.floor((sc.scrollLeft - PADL) / STEP)), i1 = Math.min(tr.length - 1, Math.ceil((sc.scrollLeft + sc.clientWidth - PADL) / STEP));
+  const vals = tr.slice(i0, i1 + 1).flatMap((p) => [p.mat, p.pmat]).filter((v) => v != null);
+  if (!vals.length) return;
   const ticks = niceTicks(Math.min(...vals), Math.max(...vals));
+  const key = ticks.join(',');
+  if (key === matKey) return;
+  matKey = key;
   const lo = ticks[0], hi = ticks[ticks.length - 1];
-  const x = (i) => L + (i * (W - L - R)) / 11, y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo || 1);
-  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="移動年計の推移">';
-  for (const t of ticks) s += '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(t) + '" y2="' + y(t) + '"/><text x="' + (L - 6) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + man(t) + '</text>';
-  tr.forEach((p, i) => { s += '<text x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle">' + ymShort(p.m) + '</text>'; });
+  const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo || 1);
+  $('a-mat-axis').innerHTML = ticks.map((t) => '<text x="' + (AX - 6) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + man(t) + '</text>').join('');
+  const W = Number($('a-mat').getAttribute('width'));
+  let s = '';
+  if (tr.length >= 12) s += '<rect class="band" x="' + (x(tr.length - 12) - STEP / 2) + '" y="' + T + '" width="' + STEP * 12 + '" height="' + (H - T - B) + '"/>';
+  for (const t of ticks) s += '<line class="grid" x1="0" x2="' + W + '" y1="' + y(t) + '" y2="' + y(t) + '"/>';
+  tr.forEach((p, i) => {
+    // 期の始まり（11月）に区切りの線と期の名前
+    if (p.m.endsWith('-11')) s += '<line class="grid" x1="' + (x(i) - STEP / 2) + '" x2="' + (x(i) - STEP / 2) + '" y1="' + T + '" y2="' + (H - B) + '"/><text x="' + (x(i) - STEP / 2 + 4) + '" y="' + (T + 10) + '">' + (Number(p.m.slice(0, 4)) + 1) + '年10月期</text>';
+    s += '<text x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle">' + ymShort(p.m) + '</text>';
+  });
+  const ends = {};
   const line = (key, cls, dash) => {
     const pts = tr.map((p, i) => (p[key] == null ? null : [x(i), y(p[key])]));
     let d = '', on = false;
     for (const q of pts) { if (!q) { on = false; continue; } d += (on ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1); on = true; }
     let h = '<path class="ln ' + cls + '" d="' + d + '" stroke-width="2"' + (dash ? ' stroke-dasharray="6 4"' : '') + '/>';
     pts.forEach((q) => { if (q) h += '<circle class="' + cls + '" cx="' + q[0] + '" cy="' + q[1] + '" r="' + (dash ? 3 : 4) + '"/>'; });
-    const last = [...pts].reverse().find(Boolean);
-    if (last) h += '<text class="lbl" x="' + (last[0] + 8) + '" y="' + (last[1] + 4) + '">' + (dash ? '前年' : '今年') + '</text>';
+    ends[key] = [...pts].reverse().find(Boolean);
     return h;
   };
   s += line('pmat', 's2', true) + line('mat', 's1', false);
+  // 右端の名前（今年・前年）。近いときは上下にずらす
+  const a = ends.mat, b = ends.pmat;
+  let ya = a && a[1] + 4, yb = b && b[1] + 4;
+  if (a && b && Math.abs(ya - yb) < 13) { const up = a[1] <= b[1]; const mid = (ya + yb) / 2; ya = mid + (up ? -7 : 7); yb = mid + (up ? 7 : -7); }
+  if (a) s += '<text class="lbl" x="' + (a[0] + 8) + '" y="' + ya + '">今年</text>';
+  if (b) s += '<text class="lbl" x="' + (b[0] + 8) + '" y="' + yb + '">前年</text>';
   // なぞると数字（月ごとの縦の帯）
   tr.forEach((p, i) => {
-    const w = (W - L - R) / 11;
-    s += '<rect class="hit" x="' + (x(i) - w / 2) + '" y="' + T + '" width="' + w + '" height="' + (H - T - B) + '" fill="transparent"><title>' + p.m.replace('-', '年') + '月までの12か月\n今年 ' + yen(p.mat) + '円\n前年 ' + yen(p.pmat) + '円' + (rate(p.mat, p.pmat) != null ? '\n前年比 ' + rateText(rate(p.mat, p.pmat)) : '') + '</title></rect>';
+    s += '<rect class="hit" x="' + (x(i) - STEP / 2) + '" y="' + T + '" width="' + STEP + '" height="' + (H - T - B) + '" fill="transparent"><title>' + p.m.replace('-', '年') + '月までの12か月\n今年 ' + yen(p.mat) + '円\n前年 ' + yen(p.pmat) + '円' + (rate(p.mat, p.pmat) != null ? '\n前年比 ' + rateText(rate(p.mat, p.pmat)) : '') + '</title></rect>';
   });
-  return s + '</svg>';
+  $('a-mat').innerHTML = s;
+}
+function setupMatScroll() {
+  const sc = $('a-mat-scroll');
+  if (!sc) return;
+  sc.scrollLeft = sc.scrollWidth;   // 最初は一番右（いちばん新しい月）
+  drawMat();
+  let wait = false;
+  sc.addEventListener('scroll', () => { if (wait) return; wait = true; setTimeout(() => { wait = false; drawMat(); }, 60); });
 }
 
 // 棒（月の売上。今年と前年同月を並べる。縦の目盛りは0から）
@@ -174,19 +216,13 @@ function deptTable(data, end) {
         + '<td class="num' + upDown(rate(last.mat, last.pmat)) + '">' + rateText(rate(last.mat, last.pmat)) + '</td></tr>',
     };
   };
-  const blocks = [];
-  for (const t of tops) {
-    const kids = deps.filter((d) => d.parent === t.id);
-    const head = line(t.id, t.name + (kids.length ? '（合計）' : ''), kids.length ? 'parent' : '');
-    if (!head) continue;
-    const rows = kids.map((k) => line(k.id, k.name, 'child')).filter(Boolean).sort((a, b) => b.mat - a.mat);
-    blocks.push({ mat: head.mat, html: head.html + rows.map((r) => r.html).join('') });
-  }
+  // 上の段の部門だけ（下の部門の分もふくめた合計）。大きい順（v0.10.1）
+  const blocks = tops.map((t) => line(t.id, t.name, '')).filter(Boolean);
   const none = line('__none', '部門なし', '');
   if (none) blocks.push(none);
   blocks.sort((a, b) => b.mat - a.mat);
   const all = line('', '全部門', 'parent');
-  return '<h3>部門別（' + ymText(end) + 'までの12か月）</h3><p class="muted">行を押すと、上の図と表がその部門になります。親の部門は下の部門をふくめた合計です。</p>'
+  return '<h3>部門別（' + ymText(end) + 'までの12か月）</h3><p class="muted">上の段の部門ごとです（下の部門の分もふくめた合計）。行を押すと、上の図と表がその部門になります。物件ごとは上の「部門」で選べます。</p>'
     + '<div class="r-scroll"><table class="rtable atable"><thead><tr><th class="rname">部門</th><th>移動年計の動き</th><th class="num">直近12か月</th><th class="num">前の12か月</th><th class="num">増減</th><th class="num">増減率</th></tr></thead><tbody>'
     + (all ? all.html : '') + blocks.map((b) => b.html).join('') + '</tbody></table></div>';
 }
@@ -213,18 +249,23 @@ function renderAnalysis() {
   $('a-dept').innerHTML = '<option value="">全部門（合計）</option><option value="__none"' + (aState.dept === '__none' ? ' selected' : '') + '>部門なし</option>'
     + deps.map((d) => '<option value="' + esc(d.id) + '"' + (aState.dept === d.id ? ' selected' : '') + '>' + (d.parent ? '　' : '') + esc(d.name) + (deps.some((x) => x.parent === d.id) ? '（下の部門もふくむ）' : '') + '</option>').join('');
 
-  const tr = trendOf(data, salesOf(data, aState.dept), aState.end), last = tr[11];
+  const mm = salesOf(data, aState.dept);
+  const tr = trendOf(data, mm, aState.end), last = tr[11];
+  const first = [...data.has].sort()[0];
+  const span = (Number(aState.end.slice(0, 4)) - Number(first.slice(0, 4))) * 12 + Number(aState.end.slice(5)) - Number(first.slice(5)) + 1;
+  const long = trendOf(data, mm, aState.end, Math.max(12, span));
   const dname = aState.dept === '' ? '全部門' : aState.dept === '__none' ? '部門なし' : (deptById(aState.dept) || {}).name || aState.dept;
   const r = rate(last.mat, last.pmat);
   let h = '<p class="a-head"><b>' + esc(dname) + '</b>　' + ymText(aState.end) + 'までの12か月の売上 <b>' + yen(last.mat) + '円</b>'
     + (last.pmat != null ? '（前の12か月 ' + yen(last.pmat) + '円、<span class="' + (r == null ? '' : r >= 0 ? 'ok' : 'ng') + '">' + rateText(r) + '</span>）' : '') + '</p>';
   h += '<div class="a-charts">'
-    + '<div class="a-chart"><h3>移動年計（その月までの12か月の売上合計）</h3><div class="legend"><span><i class="s1"></i>今年</span><span><i class="dash"></i>前年</span></div>' + matChart(tr) + '</div>'
+    + '<div class="a-chart"><h3>移動年計（その月までの12か月の売上合計）</h3><div class="legend"><span><i class="s1"></i>今年</span><span><i class="dash"></i>前年</span></div>' + matChart(long) + '</div>'
     + '<div class="a-chart"><h3>月の売上と前年同月</h3><div class="legend"><span><i class="s1"></i>今年</span><span><i class="s2"></i>前年同月</span></div>' + monthChart(tr) + '</div>'
     + '</div>';
   h += trendTable(tr);
   h += deptTable(data, aState.end);
   box.innerHTML = h;
+  setupMatScroll();
   $('a-note').textContent = '売上は区分が「売上高」の科目の合計です（税込経理の期は税込）。決算整理仕訳の売上は、その期の10月に入れています。2026年10月期まではMFから移した数字です。グラフは点をなぞると数字が出ます。';
 }
 
