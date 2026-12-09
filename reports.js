@@ -8,16 +8,36 @@ const PAST_DIR = 'past';
 const OPENING_DIR = 'opening';
 let pastF = {};      // 年度 → past/<年度>.json の中身
 let openingF = {};   // 年度 → opening/<年度>.json の中身
+const reportShas = {};  // 読んだファイル → sha（変わったファイルだけ読み直す）
+let reportLoading = null;
 
-async function loadReportData(treeList) {
-  pastF = {}; openingF = {};
-  for (const t of treeList) {
-    let m = new RegExp('^' + PAST_DIR + '/(\\d{4})\\.json$').exec(t.path);
-    if (m) { pastF[m[1]] = JSON.parse(await readBlobText(t.sha)); continue; }
-    m = new RegExp('^' + OPENING_DIR + '/(\\d{4})\\.json$').exec(t.path);
-    if (m) openingF[m[1]] = JSON.parse(await readBlobText(t.sha));
+// past・opening は起動では読まず、「試算表・推移」を開いたときに同時に読む（v0.7.2）
+const reportFiles = () => tree.map((t) => [t, /^(past|opening)\/(\d{4})\.json$/.exec(t.path)]).filter(([, m]) => m);
+const reportReady = () => reportFiles().every(([t]) => reportShas[t.path] === t.sha);
+async function loadReportData() {
+  const files = reportFiles();
+  const need = files.filter(([t]) => reportShas[t.path] !== t.sha);
+  const texts = await Promise.all(need.map(([t]) => readBlobText(t.sha)));
+  const keep = new Set(files.map(([t]) => t.path));
+  for (const p of Object.keys(reportShas)) {
+    if (keep.has(p)) continue;
+    const m = /^(past|opening)\/(\d{4})\.json$/.exec(p);
+    delete (m[1] === 'past' ? pastF : openingF)[m[2]];
+    delete reportShas[p];
   }
+  need.forEach(([t, m], i) => { (m[1] === 'past' ? pastF : openingF)[m[2]] = JSON.parse(texts[i]); reportShas[t.path] = t.sha; });
   yearCache.clear();
+}
+async function ensureReportData() {
+  if (!reportLoading) {
+    reportLoading = (async () => {
+      busyOn('過去の数字を読み込んでいます…');
+      try { await loadReportData(); }
+      catch (e) { if (e instanceof AuthError) onAuthError(e); else showError(e.message); }
+      finally { busyOff(); reportLoading = null; }
+    })();
+  }
+  await reportLoading;
 }
 
 // ---------- 科目の向き・区分 ----------
@@ -203,7 +223,12 @@ function sortedAccs(data, cats) {
 
 function renderReport() {
   const box = $('report');
-  if (!box) return;
+  if (!box || $('tab-report').hidden) return;
+  if (!reportReady()) {
+    box.innerHTML = '<p class="muted">読み込んでいます…</p>';
+    ensureReportData().then(() => { if (reportReady()) renderReport(); });
+    return;
+  }
   yearCache.clear();   // 仕訳を保存した後も新しい数字で描く
   const years = reportYears();
   if (!years.length) { box.innerHTML = '<p class="muted">まだ数字がありません。</p>'; $('r-note').textContent = ''; return; }
@@ -272,6 +297,7 @@ function renderReport() {
   }
   h += '</tbody></table>';
   box.innerHTML = h;
+  box.classList.toggle('wide', kind === 'month');
 }
 
 function setupReport() {

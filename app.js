@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.7.1';
+const VERSION = '0.7.2';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -193,20 +193,20 @@ let tree = [];
 // 明細に直し終わった原本CSVの記録（statements/sources.json）: { files: { 原本のパス: { rows: 入った件数, at: 日時 } } }
 const SOURCES_PATH = STATEMENT_DIR + '/sources.json';
 let sources = { data: { files: {} }, sha: null };
+// ファイルは同時に読む（1ファイル約0.6秒かかるため。v0.7.2）。過去の数字（past・opening）は「試算表・推移」を開いたときに読む
 async function loadAll() {
   tree = await listTree();
-  stmts = {};
   const src = tree.find((t) => t.path === SOURCES_PATH);
-  sources = src ? { data: JSON.parse(await readBlobText(src.sha)), sha: src.sha } : { data: { files: {} }, sha: null };
-  for (const t of tree) {
-    const m = new RegExp('^' + STATEMENT_DIR + '/(\\d{4})\\.json$').exec(t.path);
-    if (!m) continue;
-    const data = JSON.parse(await readBlobText(t.sha));
-    stmts[m[1]] = { data, sha: t.sha };
-  }
-  await loadMasters(tree);
-  await loadJournalData(tree);
-  await loadReportData(tree);
+  const stFiles = tree.map((t) => [t, new RegExp('^' + STATEMENT_DIR + '/(\\d{4})\\.json$').exec(t.path)]).filter(([, m]) => m);
+  const [srcText, stTexts] = await Promise.all([
+    src ? readBlobText(src.sha) : null,
+    Promise.all(stFiles.map(([t]) => readBlobText(t.sha))),
+    loadMasters(tree),
+    loadJournalData(tree),
+  ]);
+  sources = src ? { data: JSON.parse(srcText), sha: src.sha } : { data: { files: {} }, sha: null };
+  stmts = {};
+  stFiles.forEach(([t, m], i) => { stmts[m[1]] = { data: JSON.parse(stTexts[i]), sha: t.sha }; });
 }
 function allRows() {
   return Object.values(stmts).flatMap((s) => s.data.rows || []);
@@ -566,6 +566,7 @@ function showTab(name) {
   $('tab-journal').hidden = name !== 'journal';
   $('tab-master').hidden = name !== 'master';
   $('tab-report').hidden = name !== 'report';
+  document.body.classList.toggle('report-on', name === 'report');   // 試算表・推移は画面の幅いっぱいに使う
   if (name === 'report') renderReport();
 }
 function setupTabs() {

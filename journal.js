@@ -20,15 +20,18 @@ let rulesF = { data: { rules: [] }, sha: null };
 let linksF = { data: { links: {} }, sha: null };
 
 async function loadJournalData(treeList) {
-  journals = {};
-  for (const t of treeList) {
-    const m = new RegExp('^' + JOURNAL_DIR + '/(\\d{4})\\.json$').exec(t.path);
-    if (m) journals[m[1]] = { data: JSON.parse(await readBlobText(t.sha)), sha: t.sha };
-  }
+  const jf = treeList.map((t) => [t, new RegExp('^' + JOURNAL_DIR + '/(\\d{4})\\.json$').exec(t.path)]).filter(([, m]) => m);
   const r = treeList.find((t) => t.path === RULES_PATH);
-  rulesF = r ? { data: JSON.parse(await readBlobText(r.sha)), sha: r.sha } : { data: { rules: [] }, sha: null };
   const l = treeList.find((t) => t.path === LINKS_PATH);
-  linksF = l ? { data: JSON.parse(await readBlobText(l.sha)), sha: l.sha } : { data: { links: {} }, sha: null };
+  const [jTexts, rText, lText] = await Promise.all([
+    Promise.all(jf.map(([t]) => readBlobText(t.sha))),
+    r ? readBlobText(r.sha) : null,
+    l ? readBlobText(l.sha) : null,
+  ]);
+  journals = {};
+  jf.forEach(([t, m], i) => { journals[m[1]] = { data: JSON.parse(jTexts[i]), sha: t.sha }; });
+  rulesF = r ? { data: JSON.parse(rText), sha: r.sha } : { data: { rules: [] }, sha: null };
+  linksF = l ? { data: JSON.parse(lText), sha: l.sha } : { data: { links: {} }, sha: null };
 }
 const allJournals = () => Object.values(journals).flatMap((j) => j.data.journals || []);
 const journalById = (id) => allJournals().find((j) => j.id === id);

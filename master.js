@@ -20,11 +20,12 @@ let masters = {};
 const EMPTY = { accounts: { accounts: [] }, partners: { partners: [] }, departments: { departments: [] }, taxes: { taxes: [] } };
 
 async function loadMasters(treeList) {
-  masters = {};
-  for (const kind of Object.keys(MASTER_FILES)) {
+  const next = {};
+  await Promise.all(Object.keys(MASTER_FILES).map(async (kind) => {
     const t = treeList.find((x) => x.path === MASTER_DIR + '/' + MASTER_FILES[kind] + '.json');
-    masters[kind] = t ? { data: JSON.parse(await readBlobText(t.sha)), sha: t.sha } : { data: JSON.parse(JSON.stringify(EMPTY[kind])), sha: null };
-  }
+    next[kind] = t ? { data: JSON.parse(await readBlobText(t.sha)), sha: t.sha } : { data: JSON.parse(JSON.stringify(EMPTY[kind])), sha: null };
+  }));
+  masters = next;
 }
 const mList = (kind) => masters[kind].data[kind];
 const hasMasters = () => Object.values(masters).some((m) => m.sha);

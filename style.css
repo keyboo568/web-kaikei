@@ -288,3 +288,10 @@ button.link.danger-link { color: var(--ng); font-size: 12px; margin-left: 8px; }
 .rtable tr.subrow .rname { padding-left: 40px; color: var(--muted); font-size: 13px; }
 .rtable tr.subrow td { color: var(--muted); font-size: 13px; }
 .rtable .tw { display: inline-block; width: 1.2em; color: var(--muted); }
+
+/* v0.7.2：試算表・推移は画面の幅いっぱい。月次推移は文字と余白を小さくして決算・合計まで収める */
+body.report-on main { max-width: none; }
+.r-scroll.wide .rtable { font-size: 12px; }
+.r-scroll.wide .rtable th, .r-scroll.wide .rtable td { padding: 3px 5px; }
+.r-scroll.wide .rtable .rname { min-width: 9em; font-size: 12px; }
+.r-scroll.wide .rtable tr.subrow .rname, .r-scroll.wide .rtable tr.subrow td { font-size: 11px; }
