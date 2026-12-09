@@ -89,7 +89,7 @@ function yearData(fy) {
       const re = retainedId();
       if (re) add(re, '', prev.net.reduce((s, x) => s + x, 0));
     }
-    const pl = new Map(), mv = new Map();
+    const pl = new Map(), mv = new Map(), dc = new Map();   // dc：借方・貸方の合計（v0.8.1）
     for (const j of (journals[fy] && journals[fy].data.journals) || []) {
       const c = j.adjust ? 12 : months.indexOf(j.date.slice(0, 7));
       if (c < 0) continue;
@@ -98,12 +98,15 @@ function yearData(fy) {
         const v = (l.side === 'dr' ? 1 : -1) * rSign(l.account) * l.amount, sk = subKey(l);
         if (rIsPL(l.account)) {
           const k = l.account + '|' + sk + '|' + (l.dept || '');
-          if (!pl.has(k)) pl.set(k, { acc: l.account, sub: sk, dept: l.dept || '', v: Array(13).fill(0) });
+          if (!pl.has(k)) pl.set(k, { acc: l.account, sub: sk, dept: l.dept || '', v: Array(13).fill(0), dr: 0, cr: 0 });
           pl.get(k).v[c] += v;
+          pl.get(k)[l.side] += l.amount;
         } else {
           const k = l.account + '|' + sk;
           if (!mv.has(k)) mv.set(k, Array(13).fill(0));
           mv.get(k)[c] += v;
+          if (!dc.has(k)) dc.set(k, { dr: 0, cr: 0 });
+          dc.get(k)[l.side] += l.amount;
         }
       }
     }
@@ -112,7 +115,8 @@ function yearData(fy) {
       const [acc, sub] = k.split('|');
       let run = open.get(k) || 0;
       const close = (mv.get(k) || Array(13).fill(0)).map((x) => (run += x));
-      bs.push({ acc, sub, open: open.get(k) || 0, close });
+      const t = dc.get(k) || { dr: 0, cr: 0 };
+      bs.push({ acc, sub, open: open.get(k) || 0, close, dr: t.dr, cr: t.cr });
     }
     d = { fy, cols: months.concat('決算'), past: false, pl: [...pl.values()], bs };
   }
@@ -143,8 +147,11 @@ function deptMatch(sel) {
 const rState = { kind: 'month', fy: null, dept: '', part: 'pl', open: new Set(), acc: '', sub: undefined };   // 最初はPLの月次推移（v0.7.3）
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 
-// 1年分を、表の列に直す。kind = tb（期首・増減・期末）／month（12か月＋決算＋合計）／year（1列）
-function colsOf(kind, isBs, r) {
+// 1年分を、表の列に直す。kind = tb ／month（12か月＋決算＋合計）／year（1列）
+// tb（残高試算表・v0.8.1）：自分で記帳する期は 前期残高・借方金額・貸方金額・期末残高、
+// 　MFから移した期は借方・貸方の内訳が無いので 前期残高・期中の増減・期末残高（構成比は描くときに足す）
+function colsOf(kind, isBs, r, past) {
+  if (kind === 'tb' && !past) return isBs ? [r.open, r.dr, r.cr, r.close[12]] : [0, r.dr, r.cr, sum(r.v)];
   if (isBs) {
     if (kind === 'tb') return [r.open, r.close[12] - r.open, r.close[12]];
     if (kind === 'month') return r.close.concat(null);
@@ -156,7 +163,8 @@ function colsOf(kind, isBs, r) {
 }
 // 科目ごと → { v: 列, subs: Map(小科目の鍵 → 列) }
 function collect(fys, kind, isBs, dsel) {
-  const width = kind === 'tb' ? 3 : kind === 'month' ? 14 : fys.length;
+  const tbPast = kind === 'tb' && yearData(fys[0]).past;
+  const width = kind === 'tb' ? (tbPast ? 3 : 4) : kind === 'month' ? 14 : fys.length;
   const out = new Map();
   const put = (acc, sub, vals, offset) => {
     if (!out.has(acc)) out.set(acc, { v: Array(width).fill(null), subs: new Map() });
@@ -172,16 +180,17 @@ function collect(fys, kind, isBs, dsel) {
   fys.forEach((fy, yi) => {
     const d = yearData(fy), off = kind === 'year' ? yi : 0;
     if (isBs) {
-      for (const r of d.bs) put(r.acc, r.sub, colsOf(kind, true, r), off);
+      for (const r of d.bs) put(r.acc, r.sub, colsOf(kind, true, r, d.past), off);
       // 繰越利益剰余金には、その時点までの当期純利益を足す（MFの表と同じ）
       const re = retainedId();
       if (re) {
         let run = 0; const cum = d.net.map((x) => (run += x));
-        const v = kind === 'tb' ? [0, cum[12], cum[12]] : kind === 'month' ? cum.concat(null) : [cum[12]];
+        // 残高試算表では期末残高にだけ足す（借方・貸方の欄は仕訳の金額のまま）
+        const v = kind === 'tb' ? (d.past ? [0, cum[12], cum[12]] : [0, 0, 0, cum[12]]) : kind === 'month' ? cum.concat(null) : [cum[12]];
         put(re, '', v, off);
       }
     } else {
-      for (const r of d.pl) if (ok(r.dept)) put(r.acc, r.sub, colsOf(kind, false, r), off);
+      for (const r of d.pl) if (ok(r.dept)) put(r.acc, r.sub, colsOf(kind, false, r, d.past), off);
     }
   });
   return { data: out, width };
@@ -198,20 +207,24 @@ const PL_STEPS = [
 const addTo = (t, v, s) => v.forEach((x, i) => { if (x != null) t[i] = (t[i] || 0) + s * x; });
 const isZero = (v) => v.every((x) => !x);
 
-function rowHtml(cls, label, v, attrs) {
+// journal.js の rowHtml と名前がぶつかっていたので rRowHtml に変えた（v0.8.1）
+// den を渡すと、最後の列 ÷ den の構成比の列を足す
+const pct = (x, den) => (x == null || !den ? '' : (Math.round((x / den) * 1000) / 10).toFixed(1).replace('-', '−') + '%');
+function rRowHtml(cls, label, v, attrs, den) {
   return '<tr class="' + cls + '"' + (attrs || '') + '><th class="rname">' + label + '</th>' +
-    v.map((x) => '<td class="num">' + (x == null ? '' : yen(x)) + '</td>').join('') + '</tr>';
+    v.map((x) => '<td class="num">' + (x == null ? '' : yen(x)) + '</td>').join('') +
+    (den === undefined ? '' : '<td class="num">' + pct(v[v.length - 1], den) + '</td>') + '</tr>';
 }
-function accRows(acc, o, past) {
+function accRows(acc, o, past, den) {
   const a = accById(acc);
   const keys = [...o.subs.keys()].filter((k) => !isZero(o.subs.get(k)));
   const canOpen = !past && (keys.length > 1 || (keys.length === 1 && keys[0] !== ''));
   const open = canOpen && rState.open.has(acc);
   const label = (canOpen ? '<span class="tw">' + (open ? '▾' : '▸') + '</span>' : '<span class="tw"></span>') + esc(a ? a.name : acc);
-  let h = rowHtml('acc' + (canOpen ? ' tap' : ''), label, o.v, canOpen ? ' data-acc="' + esc(acc) + '"' : '');
+  let h = rRowHtml('acc' + (canOpen ? ' tap' : ''), label, o.v, canOpen ? ' data-acc="' + esc(acc) + '"' : '', den);
   if (open) {
     keys.sort((x, y) => (x === '' ? 1 : y === '' ? -1 : x < y ? -1 : 1));
-    for (const k of keys) h += rowHtml('subrow', esc(subName(acc, k)), o.subs.get(k));
+    for (const k of keys) h += rRowHtml('subrow', esc(subName(acc, k)), o.subs.get(k), '', den);
   }
   return h;
 }
@@ -258,50 +271,60 @@ function renderReport() {
   const notes = [];
   if (isBs && rState.dept) notes.push('貸借（BS）は部門に分けていないので、部門を選んでも全部門の数字です。');
   if (fys.some((y) => yearData(y).past)) notes.push(kind === 'year' ? '2026年10月期までは、MFから移した数字です（小科目なし）。' : 'この年度はMFから移した数字です（小科目は持っていません）。');
-  if (!isBs && kind !== 'year') notes.push('「決算」の列は決算整理仕訳です。');
-  if (isBs) notes.push('繰越利益剰余金には、その時点までの当期純利益をふくめています。');
+  if (!isBs && kind === 'month') notes.push('「決算」の列は決算整理仕訳です。');
+  if (isBs) notes.push(kind === 'tb' && !fys.some((y) => yearData(y).past) ? '繰越利益剰余金の期末残高には当期純利益をふくめています（借方・貸方の欄は仕訳の金額だけ）。' : '繰越利益剰余金には、その時点までの当期純利益をふくめています。');
+  if (kind === 'tb' && fys.some((y) => yearData(y).past)) notes.push('この年度は借方・貸方に分けた数字を持っていないので、増減だけ出しています。');
+  if (kind === 'tb') notes.push('構成比は、損益は売上高、資産は資産合計、負債・純資産は負債・純資産合計に対する割合です。');
   $('r-note').textContent = notes.join(' ');
 
   const { data, width } = collect(fys, kind, isBs, isBs ? '' : rState.dept);
   const past = fys.every((y) => yearData(y).past);
+  const tb = kind === 'tb';
   let head;
-  if (kind === 'tb') head = isBs ? ['期首残高', '期中の増減', '期末残高'] : ['', '当期の金額', ''];
+  if (tb) head = past ? (isBs ? ['前期残高', '期中の増減', '期末残高'] : ['当期の金額']) : ['前期残高', '借方金額', '貸方金額', '期末残高'];
   else if (kind === 'month') head = yearData(rState.fy).cols.map((c) => (c === '決算' ? '決算' : Number(c.slice(5)) + '月')).concat(isBs ? '' : '合計');
   else head = fys.map((y) => y + '年10月期');
-  if (kind === 'tb' && !isBs) head = ['当期の金額'];
-  const shrink = (v) => (kind === 'tb' && !isBs ? [v[1]] : v);
+  if (tb) head.push('構成比');
+  // MFから移した期の損益は「当期の金額」1列だけ
+  const shrink = (v) => (tb && past && !isBs ? [v[1]] : v);
+  // 利益の行（売上総利益など）は借方・貸方を足し引きできないので、期末残高だけ出す
+  const profitCols = (v) => (tb && !past ? [null, null, null, v[3]] : shrink(v));
 
-  let h = '<table class="rtable"><thead><tr><th class="rname">科目</th>' + head.map((x) => '<th class="num">' + esc(x) + '</th>').join('') + '</tr></thead><tbody>';
   const catTotal = (cats) => { const t = Array(width).fill(null); for (const id of sortedAccs(data, cats)) addTo(t, data.get(id).v, 1); return t; };
-  const accBlock = (cats) => {
+  const last = (v) => v[v.length - 1] || 0;
+  let h = '<table class="rtable"><thead><tr><th class="rname">科目</th>' + head.map((x) => '<th class="num">' + esc(x) + '</th>').join('') + '</tr></thead><tbody>';
+  const accBlock = (cats, den) => {
     let s = '';
     for (const id of sortedAccs(data, cats)) {
       const o = data.get(id);
       if (isZero(o.v)) continue;
-      s += accRows(id, kind === 'tb' && !isBs ? { v: shrink(o.v), subs: new Map([...o.subs].map(([k, v]) => [k, shrink(v)])) } : o, past);
+      s += accRows(id, { v: shrink(o.v), subs: new Map([...o.subs].map(([k, v]) => [k, shrink(v)])) }, past, den);
     }
     return s;
   };
   if (!isBs) {
+    const den = tb ? last(shrink(catTotal(['売上高']))) : undefined;   // 構成比は売上高に対する割合
     for (const st of PL_STEPS) {
       if (st[0] === '=') {
         const t = Array(width).fill(null);
         for (const [cat, s] of st[2]) addTo(t, catTotal([cat]), s);
-        h += rowHtml('profit', esc(st[1]), shrink(t));
+        h += rRowHtml('profit', esc(st[1]), profitCols(t), '', den);
       } else {
-        const body = accBlock(st);
+        const body = accBlock(st, den);
         if (!body) continue;
-        h += rowHtml('cat', esc(st[0]) + ' 合計', shrink(catTotal(st))) + body;
+        h += rRowHtml('cat', esc(st[0]) + ' 合計', shrink(catTotal(st)), '', den) + body;
       }
     }
   } else {
     const total = {};
-    for (const [g, cats] of CATS.filter(([g]) => ['資産', '負債', '純資産'].includes(g))) {
-      total[g] = catTotal(cats);
-      h += rowHtml('cat', esc(g) + 'の部 合計', total[g]) + accBlock(cats);
-    }
+    for (const [g, cats] of CATS.filter(([g]) => ['資産', '負債', '純資産'].includes(g))) total[g] = catTotal(cats);
     const t = Array(width).fill(null); addTo(t, total['負債'], 1); addTo(t, total['純資産'], 1);
-    h += rowHtml('profit', '負債・純資産 合計', t);
+    // 構成比：資産は資産合計に、負債・純資産は負債・純資産合計に対する割合
+    const den = (g) => (tb ? last(g === '資産' ? total['資産'] : t) : undefined);
+    for (const [g, cats] of CATS.filter(([g]) => ['資産', '負債', '純資産'].includes(g))) {
+      h += rRowHtml('cat', esc(g) + 'の部 合計', total[g], '', den(g)) + accBlock(cats, den(g));
+    }
+    h += rRowHtml('profit', '負債・純資産 合計', t, '', den('負債'));
   }
   h += '</tbody></table>';
   box.innerHTML = h;
