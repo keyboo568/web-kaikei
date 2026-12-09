@@ -1,9 +1,9 @@
 'use strict';
-// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）・マスタ（master.js）・仕訳の入力と確定（journal.js）
+// WEB会計 — 明細CSVの取り込み・明細一覧（未仕訳リスト）・マスタ（master.js）・仕訳の入力と確定（journal.js）・試算表と推移表（reports.js）
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.6.3';
+const VERSION = '0.7.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -206,6 +206,7 @@ async function loadAll() {
   }
   await loadMasters(tree);
   await loadJournalData(tree);
+  await loadReportData(tree);
 }
 function allRows() {
   return Object.values(stmts).flatMap((s) => s.data.rows || []);
@@ -554,6 +555,7 @@ function renderAll() {
   renderList();
   renderJournals();
   renderMaster();
+  renderReport();
 }
 
 // ---------- タブ（取り込み／明細一覧／仕訳／マスタ） ----------
@@ -563,6 +565,8 @@ function showTab(name) {
   $('tab-list').hidden = name !== 'list';
   $('tab-journal').hidden = name !== 'journal';
   $('tab-master').hidden = name !== 'master';
+  $('tab-report').hidden = name !== 'report';
+  if (name === 'report') renderReport();
 }
 function setupTabs() {
   for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -619,6 +623,7 @@ function init() {
   setupTabs();
   setupMaster();
   setupJournal();
+  setupReport();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();

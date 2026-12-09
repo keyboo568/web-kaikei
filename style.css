@@ -272,3 +272,19 @@ tr.tap:hover td { background: rgba(0, 97, 254, .05); }
 .j-hits .hit { margin: 3px 0; }
 .j-hits label { cursor: pointer; }
 button.link.danger-link { color: var(--ng); font-size: 12px; margin-left: 8px; }
+
+/* 試算表・推移（v0.7.0） */
+.r-scroll { overflow-x: auto; }
+.rtable { width: auto; min-width: 100%; }
+.rtable th, .rtable td { padding: 4px 8px; white-space: nowrap; }
+.rtable th.num { text-align: right; }
+.rtable .rname { position: sticky; left: 0; background: var(--card); text-align: left; color: var(--fg); font-weight: 400; font-size: 14px; min-width: 12em; }
+.rtable tr.cat th, .rtable tr.cat td { font-weight: 600; background: var(--bg, #f4f4f2); }
+.rtable tr.cat .rname { background: var(--bg, #f4f4f2); font-weight: 600; }
+.rtable tr.profit th, .rtable tr.profit td { font-weight: 700; border-top: 2px solid var(--line); }
+.rtable tr.acc .rname { padding-left: 14px; }
+.rtable tr.tap { cursor: pointer; }
+.rtable tr.tap:hover td, .rtable tr.tap:hover .rname { background: rgba(0, 120, 255, 0.06); }
+.rtable tr.subrow .rname { padding-left: 40px; color: var(--muted); font-size: 13px; }
+.rtable tr.subrow td { color: var(--muted); font-size: 13px; }
+.rtable .tw { display: inline-block; width: 1.2em; color: var(--muted); }

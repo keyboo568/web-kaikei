@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.6.3">
+<link rel="stylesheet" href="style.css?v=0.7.0">
 </head>
 <body>
 <header>
@@ -32,6 +32,7 @@
       <button type="button" data-tab="import" class="on">取り込み</button>
       <button type="button" data-tab="list">未仕訳</button>
       <button type="button" data-tab="journal">仕訳</button>
+      <button type="button" data-tab="report">試算表・推移</button>
       <button type="button" data-tab="master">マスタ</button>
     </nav>
 
@@ -72,6 +73,21 @@
       <p id="jl-summary" class="muted"></p>
       <p id="jl-msg"></p>
       <div id="journals"></div>
+    </div>
+
+    <!-- 試算表・月次推移・年度推移 -->
+    <div id="tab-report" hidden>
+      <nav id="r-part" class="subtabs">
+        <button type="button" data-part="pl" class="on">損益（PL）</button>
+        <button type="button" data-part="bs">貸借（BS）</button>
+      </nav>
+      <div class="filter">
+        <label>表 <select id="r-kind"><option value="tb">試算表</option><option value="month">月次推移</option><option value="year">年度推移</option></select></label>
+        <label>年度 <select id="r-fy"></select></label>
+        <label>部門 <select id="r-dept"></select></label>
+      </div>
+      <p id="r-note" class="muted"></p>
+      <div id="report" class="r-scroll"></div>
     </div>
 
     <!-- マスタ（勘定科目・小科目・取引先・部門・税区分） -->
@@ -141,9 +157,10 @@
   </div>
 </div>
 
-<script src="formats.js?v=0.6.3"></script>
-<script src="master.js?v=0.6.3"></script>
-<script src="journal.js?v=0.6.3"></script>
-<script src="app.js?v=0.6.3"></script>
+<script src="formats.js?v=0.7.0"></script>
+<script src="master.js?v=0.7.0"></script>
+<script src="journal.js?v=0.7.0"></script>
+<script src="reports.js?v=0.7.0"></script>
+<script src="app.js?v=0.7.0"></script>
 </body>
 </html>
