@@ -81,7 +81,8 @@ function niceTicks(lo, hi) {
 // 縦の目盛りは左に置き、0円から全期間の最高値の1.3倍までで固定（スクロールしても変わらない。v0.10.4）
 // 表の12か月は薄く色を付ける
 // v0.10.2：前年の線をやめた。下に部門別（上の段の部門ごとに色を変えた線）を足し、2つの図は横のスクロールをそろえる
-const MAT = { H: 266, T: 14, B: 44, STEP: 52, PADL: 22, PADR: 24, AX: 62 };
+// STEP：1か月の幅（v0.10.4 まで52。v0.10.5 で20に詰めた）
+const MAT = { H: 266, T: 14, B: 44, STEP: 20, PADL: 22, PADR: 24, AX: 62 };
 const lineCharts = new Map();   // 図のid → { months, series: [{ name, cls, vals }], tip(i), key }
 function lineChart(id, months, series, tip, label) {
   lineCharts.set(id, { months, series, tip, key: '' });
@@ -111,7 +112,8 @@ function drawLine(id) {
   months.forEach((m, i) => {
     // 期の始まり（11月）に区切りの線と、月の下に期の名前
     if (m.endsWith('-11')) s += '<line class="grid" x1="' + (x(i) - STEP / 2) + '" x2="' + (x(i) - STEP / 2) + '" y1="' + T + '" y2="' + H + '"/><text x="' + (x(i) - STEP / 2 + 4) + '" y="' + (H - 6) + '">' + (Number(m.slice(0, 4)) + 1) + '年10月期</text>';
-    s += '<text x="' + x(i) + '" y="' + (H - 24) + '" text-anchor="middle">' + ymShort(m) + '</text>';
+    // 月の名前は3か月ごと（11・2・5・8月）といちばん新しい月。間の月は図をなぞると出る
+    if (Number(m.slice(5)) % 3 === 2 || i === months.length - 1) s += '<text x="' + x(i) + '" y="' + (H - 24) + '" text-anchor="middle">' + ymShort(m) + '</text>';
   });
   const r = series.length > 1 ? 3 : 4;
   for (const sr of series) {
@@ -119,7 +121,9 @@ function drawLine(id) {
     let d = '', on = false;
     for (const q of pts) { if (!q) { on = false; continue; } d += (on ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1); on = true; }
     s += '<path class="ln ' + sr.cls + '" d="' + d + '" stroke-width="2"/>';
-    pts.forEach((q) => { if (q) s += '<circle class="' + sr.cls + '" cx="' + q[0] + '" cy="' + q[1].toFixed(1) + '" r="' + r + '"/>'; });
+    // 点は詰まると見にくいので、いちばん新しい月だけに付ける（v0.10.5）
+    const q = [...pts].reverse().find(Boolean);
+    if (q) s += '<circle class="' + sr.cls + '" cx="' + q[0] + '" cy="' + q[1].toFixed(1) + '" r="' + r + '"/>';
   }
   // なぞると数字（月ごとの縦の帯）
   months.forEach((m, i) => {
