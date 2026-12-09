@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.8.1';
+const VERSION = '0.9.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -626,7 +626,7 @@ function init() {
   setupMaster();
   setupJournal();
   setupReport();
-  setupLedger();
+  setupLedger(); setupBankCheck();
 
   $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();

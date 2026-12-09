@@ -188,7 +188,7 @@ function pdfReport() {
 function setupLedger() {
   $('r-acc').addEventListener('change', (e) => { rState.acc = e.target.value; rState.sub = undefined; renderReport(); });
   $('r-sub').addEventListener('change', (e) => { rState.sub = e.target.value; renderReport(); });
-  $('r-pdf').addEventListener('click', () => { if (rState.kind === 'gl' || rState.kind === 'sl') pdfLedger(false); else pdfReport(); });
+  $('r-pdf').addEventListener('click', () => { if (rState.kind === 'gl' || rState.kind === 'sl') pdfLedger(false); else if (rState.kind === 'bank') pdfBankCheck(); else pdfReport(); });
   $('r-pdf-all').addEventListener('click', () => pdfLedger(true));
   // 元帳の行を押すと、その仕訳を開く
   $('report').addEventListener('click', (e) => {

@@ -144,7 +144,7 @@ function deptMatch(sel) {
 }
 
 // ---------- 表の数字を作る ----------
-const rState = { kind: 'month', fy: null, dept: '', part: 'pl', open: new Set(), acc: '', sub: undefined };   // 最初はPLの月次推移（v0.7.3）
+const rState = { kind: 'month', fy: null, dept: '', part: 'pl', open: new Set(), acc: '', sub: undefined, month: '' };   // 最初はPLの月次推移（v0.7.3）
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 
 // 1年分を、表の列に直す。kind = tb ／month（12か月＋決算＋合計）／year（1列）
@@ -258,7 +258,9 @@ function renderReport() {
   for (const b of document.querySelectorAll('#r-part button')) b.classList.toggle('on', b.dataset.part === rState.part);
   for (const b of document.querySelectorAll('#r-kind button')) b.classList.toggle('on', b.dataset.kind === rState.kind);
   // 総勘定元帳・補助元帳は ledger.js で描く（v0.8.0）
+  $('r-month').closest('label').hidden = true;
   if (rState.kind === 'gl' || rState.kind === 'sl') { renderLedger(); return; }
+  if (rState.kind === 'bank') { renderBankCheck(); return; }   // 預金残高の確認表（v0.9.0）
   $('r-part').hidden = false;
   $('r-dept').closest('label').hidden = false;
   $('r-acc').closest('label').hidden = true;
@@ -332,7 +334,12 @@ function renderReport() {
 }
 
 function setupReport() {
-  for (const b of document.querySelectorAll('#r-kind button')) b.addEventListener('click', () => { rState.kind = b.dataset.kind; renderReport(); });
+  for (const b of document.querySelectorAll('#r-kind button')) b.addEventListener('click', () => {
+    rState.kind = b.dataset.kind;
+    // 預金残高の確認表を初めて開いたときは前月末（v0.9.0）
+    if (rState.kind === 'bank' && !rState.month) { rState.month = prevMonth(); rState.fy = F.fiscalYear(rState.month + '-01'); }
+    renderReport();
+  });
   $('r-fy').addEventListener('change', (e) => { rState.fy = Number(e.target.value); renderReport(); });
   $('r-dept').addEventListener('change', (e) => { rState.dept = e.target.value; renderReport(); });
   for (const b of document.querySelectorAll('#r-part button')) b.addEventListener('click', () => { rState.part = b.dataset.part; renderReport(); });

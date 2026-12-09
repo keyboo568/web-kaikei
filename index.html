@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.8.1">
+<link rel="stylesheet" href="style.css?v=0.9.0">
 </head>
 <body>
 <header>
@@ -87,12 +87,14 @@
         <button type="button" data-kind="year">年度推移</button>
         <button type="button" data-kind="gl">総勘定元帳</button>
         <button type="button" data-kind="sl">補助元帳</button>
+        <button type="button" data-kind="bank">預金残高</button>
       </nav>
       <div class="filter">
         <label>年度 <select id="r-fy"></select></label>
         <label>部門 <select id="r-dept"></select></label>
         <label hidden>科目 <select id="r-acc"></select></label>
         <label hidden>小科目 <select id="r-sub"></select></label>
+        <label hidden>月 <select id="r-month"></select></label>
         <button type="button" id="r-pdf" class="small">この表をPDF</button>
         <button type="button" id="r-pdf-all" class="small" hidden>全科目をPDF</button>
       </div>
@@ -171,11 +173,12 @@
 <!-- PDF（印刷）用。印刷のときだけこれを出す -->
 <div id="print"></div>
 
-<script src="formats.js?v=0.8.1"></script>
-<script src="master.js?v=0.8.1"></script>
-<script src="journal.js?v=0.8.1"></script>
-<script src="reports.js?v=0.8.1"></script>
-<script src="ledger.js?v=0.8.1"></script>
-<script src="app.js?v=0.8.1"></script>
+<script src="formats.js?v=0.9.0"></script>
+<script src="master.js?v=0.9.0"></script>
+<script src="journal.js?v=0.9.0"></script>
+<script src="reports.js?v=0.9.0"></script>
+<script src="ledger.js?v=0.9.0"></script>
+<script src="bankcheck.js?v=0.9.0"></script>
+<script src="app.js?v=0.9.0"></script>
 </body>
 </html>

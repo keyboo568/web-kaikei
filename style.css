@@ -340,3 +340,8 @@ body.report-on main { max-width: none; }
   #print table tr th, #print table tr td { font-size: 8pt; }
 }
 .subtabs[hidden] { display: none; }
+/* 預金残高の確認表（v0.9.0） */
+.btable td:not(.num) { white-space: nowrap; padding-left: 12px; }
+.btable tr.bad th, .btable tr.bad td { color: var(--ng); background: rgba(198, 40, 40, .08); }
+.btable tr.good td:last-child { color: var(--ok); }
+.btable td.warn { color: var(--warn); background: rgba(154, 103, 0, .1); }
