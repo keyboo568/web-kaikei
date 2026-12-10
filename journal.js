@@ -403,7 +403,9 @@ function linesDetail(lines, warn) {
   return (memo ? '<div class="cand-memo">→ ' + esc(memo) + '</div>' : '')
     + show.map((l) => {
       const a = accById(l.account), sb = subOf(l.account, l.sub), p = partnerById(l.partner), d = deptById(l.dept);
-      const parts = [item('科目', a ? a.name : '（科目なし）'), item('小科目', sb && sb.name), item('部門', d && deptLabel(d)), item('取引先', p && p.name)]
+      // 原価の科目は紺の文字＋囲い（v0.12.6 代表者指示）
+      const accItem = a && a.cat === '売上原価' ? '<span class="k">科目</span><span class="cost">' + esc(a.name) + '</span>' : item('科目', a ? a.name : '（科目なし）');
+      const parts = [accItem, item('小科目', sb && sb.name), item('部門', d && deptLabel(d)), item('取引先', p && p.name)]
         .concat(show.length > 1 ? [item('金額', yen(Number(l.amount)))] : []).filter(Boolean);
       return '<div class="cand-line">' + parts.join('') + '</div>';
     }).join('') + (warn ? '<div class="ng">' + warn + '</div>' : '');
@@ -419,7 +421,11 @@ function candCell(r) {
   }
   const d = drafts.get(r.id);
   if (!d) return '<span class="muted">候補なし</span>';
-  const tag = d.from.type === 'rule' ? '<span class="tag rule">ルール</span>' : '<span class="tag past">前と同じ</span>';
+  // ルールが2本以上当たるときは「ルール×本数」を色付きで（v0.12.6 代表者指示）
+  const nRules = d.from.type === 'rule' ? findRules(r).length : 0;
+  const tag = d.from.type !== 'rule' ? '<span class="tag past">前と同じ</span>'
+    : nRules > 1 ? '<span class="tag rule multi" title="当たるルールが' + nRules + '本あります。行を押すと選べます">ルール×' + nRules + '</span>'
+    : '<span class="tag rule">ルール</span>';
   return tag + linesDetail(d.lines, isComplete(d) ? '' : draftWarn(r, d));
 }
 function opsCell(r) {
