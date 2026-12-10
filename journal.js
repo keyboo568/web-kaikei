@@ -394,6 +394,20 @@ function draftWarn(r, d) {
   if (s.dr !== s.cr) return '借方と貸方が合いません';
   return '';
 }
+// 候補を「摘要・利用先」の欄の中に出す形（v0.12.5 代表者指示）：印 → 変更後の摘要 → 科目・小科目・部門・取引先
+function linesDetail(lines, warn) {
+  const counter = lines.filter((l) => !l.money);
+  const show = counter.length ? counter : lines;
+  const memo = (show.find((l) => l.memo) || lines.find((l) => l.memo) || {}).memo || '';
+  const item = (k, v) => (v ? '<span class="k">' + k + '</span>' + esc(v) : '');
+  return (memo ? '<div class="cand-memo">→ ' + esc(memo) + '</div>' : '')
+    + show.map((l) => {
+      const a = accById(l.account), sb = subOf(l.account, l.sub), p = partnerById(l.partner), d = deptById(l.dept);
+      const parts = [item('科目', a ? a.name : '（科目なし）'), item('小科目', sb && sb.name), item('部門', d && deptLabel(d)), item('取引先', p && p.name)]
+        .concat(show.length > 1 ? [item('金額', yen(Number(l.amount)))] : []).filter(Boolean);
+      return '<div class="cand-line">' + parts.join('') + '</div>';
+    }).join('') + (warn ? '<div class="ng">' + warn + '</div>' : '');
+}
 function candCell(r) {
   if (r.ignored) {
     const t = r.ignoredAt ? new Date(r.ignoredAt) : null;   // 日本の日付で見せる
@@ -406,7 +420,7 @@ function candCell(r) {
   const d = drafts.get(r.id);
   if (!d) return '<span class="muted">候補なし</span>';
   const tag = d.from.type === 'rule' ? '<span class="tag rule">ルール</span>' : '<span class="tag past">前と同じ</span>';
-  return tag + linesBrief(d.lines, isComplete(d) ? '' : draftWarn(r, d));
+  return tag + linesDetail(d.lines, isComplete(d) ? '' : draftWarn(r, d));
 }
 function opsCell(r) {
   if (r.ignored) return '<button type="button" class="small" data-act="restore" data-id="' + r.id + '">戻す</button>';

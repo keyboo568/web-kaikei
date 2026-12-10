@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.4';
+const VERSION = '0.12.5';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -705,7 +705,7 @@ function renderList() {
     return;
   }
   $('list').innerHTML = '<table class="rows"><thead><tr><th></th><th>日付</th><th>銀行・カード</th><th>摘要・利用先</th>'
-    + '<th class="num">入金</th><th class="num">出金</th><th class="num">残高</th><th>候補</th><th></th></tr></thead><tbody>'
+    + '<th class="num">入金</th><th class="num">出金</th><th class="num">残高</th><th></th></tr></thead><tbody>'
     + rows.map((r) => {
       const acc = F.accountById(r.account);
       const f = flow(r);
@@ -713,10 +713,10 @@ function renderList() {
       const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
         + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '')
         + (r.confirmed === false ? '<div><span class="tag' + (r.unmatched ? ' ng' : '') + '">' + (r.unmatched ? '未照合' : '未確定') + '</span></div>' : '');
-      return '<tr' + (r.ignored ? ' class="ignored"' : ' class="tap"') + ' data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
+      return '<tr' + (r.ignored ? ' class="ignored"' : ' class="tap"') + ' data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '<div class="cand">' + candCell(r) + '</div></td>'
         + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
         + '<td class="num muted">' + yen(r.balance) + '</td>'
-        + '<td class="cand">' + candCell(r) + '</td><td class="ops">' + opsCell(r) + '</td></tr>';
+        + '<td class="ops">' + opsCell(r) + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
 

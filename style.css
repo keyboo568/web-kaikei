@@ -210,7 +210,12 @@ details.acc .subs table { margin-bottom: 6px; }
 main { max-width: 1180px; }
 button.small { font-size: 12px; padding: 2px 8px; margin: 0 2px 2px 0; }
 button.danger { color: var(--ng); border-color: var(--ng); margin-left: auto; }
-#list td.cand { font-size: 12px; min-width: 150px; }
+/* 候補は摘要の欄の中に（v0.12.5） */
+#list div.cand { font-size: 12px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); }
+#list div.cand .tag { margin-left: 0; }
+#list .cand-memo { color: var(--fg); }
+#list .cand-line .k { color: var(--muted); font-size: 11px; margin: 0 3px 0 10px; }
+#list .cand-line .k:first-child { margin-left: 0; }
 #list td.ops { white-space: nowrap; }
 .tag.rule { color: var(--accent); border-color: var(--accent); margin: 0 0 2px; display: inline-block; }
 .tag.past { color: var(--ok); border-color: var(--ok); margin: 0 0 2px; display: inline-block; }
