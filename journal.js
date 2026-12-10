@@ -413,7 +413,8 @@ function opsCell(r) {
   if (r.journalized) return '<button type="button" class="small" data-act="open" data-id="' + r.id + '">見る・直す</button>';
   const d = drafts.get(r.id);
   return (isComplete(d) ? '<button type="button" class="small primary" data-act="confirm" data-id="' + r.id + '">確定</button>' : '')
-    + '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">' + (d ? '直して確定' : '仕訳を入れる') + '</button>'
+    // 候補があるときの「直して確定」はやめた（行を押せば開く。v0.12.4 代表者指示）
+    + (d ? '' : '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">仕訳を入れる</button>')
     + '<button type="button" class="small" data-act="ignore" data-id="' + r.id + '" title="口座間の振替で2行できたときの片方など。あとで戻せます">無視</button>';
 }
 function pickCell(r) {
