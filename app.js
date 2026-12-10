@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.8';
+const VERSION = '0.12.9';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -732,7 +732,7 @@ function renderAll() {
 }
 
 // ---------- タブ（取り込み／明細一覧／仕訳／マスタ） ----------
-function showTab(name) {
+function showTab(name, noRender) {
   try { localStorage.setItem('wk_tab', name); } catch (e) { /* 覚えられなくても動く */ }   // 開き直しても同じタブに戻す（v0.12.7）
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   $('tab-import').hidden = name !== 'import';
@@ -744,6 +744,7 @@ function showTab(name) {
   $('tab-analysis').hidden = name !== 'analysis';
   $('tab-assets').hidden = name !== 'assets';
   document.body.classList.toggle('report-on', ['report', 'entry', 'analysis', 'assets'].includes(name));   // 試算表・推移・仕訳入力・分析は画面の幅いっぱいに使う
+  if (noRender) return;   // 読み込み前は切り替えだけ（v0.12.9）
   if (name === 'report') renderReport();
   if (name === 'entry') mountEntry();
   if (name === 'analysis') renderAnalysis();
@@ -785,6 +786,9 @@ function fillSetup() {
 
 async function enterMain() {
   show('main');
+  // 読み込みを待たずに、前に見ていたタブを先に出す（v0.12.9：開いた瞬間に「取り込み」が見えないように）
+  const lastTab = localStorage.getItem('wk_tab');
+  if (lastTab && $('tab-' + lastTab)) showTab(lastTab, true);
   showError('');
   try {
     busyOn('読み込んでいます…');
