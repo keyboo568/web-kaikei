@@ -138,13 +138,12 @@ function renderAssets() {
   $('fa-sum').textContent = rows.length + '件　期首の帳簿価額 ' + yen(tot.open) + '円・今期の償却 ' + yen(tot.dep) + '円（月におよそ ' + yen(Math.round(tot.dep / 12)) + '円）・期末 ' + yen(tot.close) + '円';
   const byAcc = (r) => (accById(r.a.account) || {}).name || '';
   rows.sort((p, q) => byAcc(p).localeCompare(byAcc(q), 'ja') || p.a.name.localeCompare(q.a.name, 'ja'));
-  $('fa-list').innerHTML = '<table class="rows fa"><thead><tr><th>名前</th><th>科目</th><th>部門</th><th>償却</th><th>使い始め</th><th class="num">取得価額</th><th class="num">耐用年数</th><th class="num">期首の帳簿価額</th><th class="num">今期の償却</th><th class="num">期末の帳簿価額</th><th></th></tr></thead><tbody>'
+  $('fa-list').innerHTML = '<table class="rows fa"><thead><tr><th>名前</th><th>科目</th><th>部門</th><th>償却</th><th>使い始め</th><th class="num">取得価額</th><th class="num">耐用年数</th><th class="num">期首の帳簿価額</th><th class="num">今期の償却</th><th class="num">期末の帳簿価額</th></tr></thead><tbody>'
     + rows.map(({ a, y }) => '<tr class="tap" data-fa="' + a.id + '"><td class="name">' + esc(a.name) + (a.removed ? '<div class="muted">除却・売却 ' + ymd(a.removed) + '</div>' : '') + '</td>'
       + '<td class="nw">' + esc(byAcc({ a })) + '</td><td>' + esc((deptById(a.dept) || {}).name || '') + '</td><td class="nw">' + esc(METHOD_LABEL[a.method] || '') + '</td>'
       + '<td class="nw">' + ymd(a.start || a.acq) + '</td><td class="num">' + yen(a.cost) + '</td><td class="num">' + (a.method === 'straight' ? a.life + '年' : '') + '</td>'
-      + '<td class="num">' + yen(y.open) + '</td><td class="num">' + yen(y.dep) + '</td><td class="num">' + yen(y.close) + '</td>'
-      + '<td><button type="button" class="small" data-fa="' + a.id + '">直す</button></td></tr>').join('')
-    + '<tr class="total"><td colspan="7">合計</td><td class="num">' + yen(tot.open) + '</td><td class="num">' + yen(tot.dep) + '</td><td class="num">' + yen(tot.close) + '</td><td></td></tr></tbody></table>';
+      + '<td class="num">' + yen(y.open) + '</td><td class="num">' + yen(y.dep) + '</td><td class="num">' + yen(y.close) + '</td></tr>').join('')
+    + '<tr class="total"><td colspan="7">合計</td><td class="num">' + yen(tot.open) + '</td><td class="num">' + yen(tot.dep) + '</td><td class="num">' + yen(tot.close) + '</td></tr></tbody></table>';
 }
 
 // 入力の小窓
@@ -157,7 +156,7 @@ function openAsset(id) {
   const accOpts = (sel, cats) => mList('accounts').filter((x) => !x.unused && cats(x)).map((x) => '<option value="' + x.id + '"' + (x.id === sel ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
   const deps = mList('departments').filter((d) => !d.unused);
   const y = a ? assetYear(a, fy) : null;
-  $('fa-form').innerHTML = '<h2>' + (a ? '固定資産を直す' : '固定資産を足す') + '</h2>'
+  $('fa-form').innerHTML = '<h2>' + (a ? '固定資産' : '固定資産を足す') + '</h2>'
     + '<label>名前<input id="fe-name" value="' + esc(faEd.name) + '"></label>'
     + '<label>科目<select id="fe-account">' + accOpts(faEd.account, (x) => /固定資産/.test(x.cat)) + '</select></label>'
     + '<label>部門<select id="fe-dept"><option value="">（部門なし）</option>' + deps.map((d) => '<option value="' + d.id + '"' + (d.id === faEd.dept ? ' selected' : '') + '>' + esc(deptLabel(d)) + '</option>').join('') + '</select></label>'
@@ -173,7 +172,7 @@ function openAsset(id) {
     + (a && a.from ? '<p class="muted">' + a.from + '年10月期の期首の帳簿価額 ' + yen(a.open) + '円（マネーフォワードから）をもとに計算しています。' + (y ? '今期の償却 ' + yen(y.dep) + '円。' : '') + '</p>' : '')
     + '<p class="muted">除却・売却した日を入れると、その月で償却を止めます。帳簿から外す仕訳（売却益・除却損）は「仕訳入力」で入れてください。</p>'
     + '<p id="fe-error" class="ng"></p>'
-    + '<div class="row"><button type="button" id="fe-save" class="primary">保存して償却の仕訳を作り直す</button><button type="button" id="fe-cancel">やめる</button>'
+    + '<div class="row"><button type="button" id="fe-save" class="primary">保存</button><button type="button" id="fe-cancel">やめる</button>'
     + (a ? '<button type="button" id="fe-del" class="danger">この資産を消す</button>' : '') + '</div>';
   $('fe-life').addEventListener('input', () => { const l = Number($('fe-life').value); if (l > 0) $('fe-rate').value = RATE(l); });
   $('fe-acq').addEventListener('change', () => { if (!a && !$('fe-start').dataset.touched) $('fe-start').value = $('fe-acq').value; });
@@ -194,25 +193,42 @@ function readAssetForm() {
   if (!(Number.isInteger(o.cost) && o.cost > 0)) return [null, '取得価額は1円以上の整数で入れてください'];
   if (o.method === 'straight' && !(o.rate > 0 && o.rate <= 1)) return [null, '償却率を入れてください（耐用年数を入れると自動で入ります）'];
   if (o.removed && o.removed < o.acq) return [null, '除却・売却した日が取得日より前です'];
-  // 取得価額や日付を変えたときは、マネーフォワードの期首の値ではなく、取得価額から計算し直す
+  // 取得価額や日付を変えたときは、マネーフォワードの期首の値ではなく、取得価額から計算し直す（確かめるのは保存のとき）
   if (faEd.from && (o.cost !== faEd.cost || o.start !== faEd.start || o.rate !== faEd.rate || o.method !== faEd.method)) {
-    if (!confirm('取得価額・使い始めた日・償却率・償却のどれかを変えたので、マネーフォワードから持ってきた期首の帳簿価額を使わず、取得価額から計算し直します。よいですか？')) return [null, ''];
     delete o.from; delete o.open;
   }
   for (const k of ['removed', 'memo']) if (!o[k]) delete o[k];
   return [o, ''];
 }
+// 償却額が変わるかを見る。変わるなら確認の文を返す（名前・メモ・部門などだけの変更なら ''）
+function depDiff(old, o) {
+  const fy = F.fiscalYear(today());
+  const dep = (a, y) => (a ? (assetYear(a, y) || { dep: 0 }).dep : 0);
+  const months = (a) => (a ? JSON.stringify([...monthlyDep(a, fy)]) : '[]');
+  let later = false;
+  for (let y = fy + 1; y <= fy + 60; y++) if (dep(old, y) !== dep(o, y)) { later = true; break; }
+  const now = dep(old, fy) !== dep(o, fy) || months(old) !== months(o);
+  if (!now && !later) return '';
+  const lines = ['償却が変わります。'];
+  if (now) lines.push('今期（' + fy + '年10月期）の償却：' + yen(dep(old, fy)) + '円 → ' + yen(dep(o, fy)) + '円');
+  if (later) lines.push('来期より先の償却も変わります。');
+  if (old && old.from && !o.from) lines.push('マネーフォワードから持ってきた期首の帳簿価額は使わず、取得価額から計算し直します。');
+  return lines.join('\n');
+}
 async function saveAsset() {
   const [o, err] = readAssetForm();
   $('fe-error').textContent = err;
   if (!o) return;
+  const old = assetList().find((x) => x.id === o.id) || null;
+  const why = depDiff(old, o);
+  if (why && !confirm(why + '\n\n保存しますか？（償却の仕訳も合わせて作り直します）')) return;
   const list = assetList().map((x) => ({ ...x }));
   if (o.id) list[list.findIndex((x) => x.id === o.id)] = o;
   else { o.id = nextId('F', list, 3); list.push(o); }
   const ok = await syncDepreciation(list, '固定資産を' + (faEd.id ? '直す: ' : '足す: ') + o.name);
   if (!ok) return;
   $('fa-dialog').close();
-  faState.msg = '<span class="ok">' + esc(o.name) + ' を保存して、償却の仕訳を台帳に合わせました。</span>';
+  faState.msg = '<span class="ok">' + esc(o.name) + ' を保存しました。' + (why ? '償却の仕訳も合わせました。' : '') + '</span>';
   yearCache.clear();
   renderAll();
 }
@@ -229,6 +245,12 @@ function setupAssets() {
   $('fa-fy').addEventListener('change', (e) => { faState.fy = Number(e.target.value); faState.msg = ''; renderAssets(); });
   $('fa-new').addEventListener('click', () => { if ($('busy').hidden && hasMasters()) openAsset(null); });
   $('fa-list').addEventListener('click', (e) => { const b = e.target.closest('[data-fa]'); if (b && $('busy').hidden) openAsset(b.dataset.fa); });
+  // 小窓の外（暗いところ）を押したら閉じる。押し始めと離したところが両方とも外のときだけ
+  const dlg = $('fa-dialog');
+  const outside = (e) => { const r = dlg.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+  let downOut = false;
+  dlg.addEventListener('pointerdown', (e) => { downOut = e.target === dlg && outside(e); });
+  dlg.addEventListener('click', (e) => { if (downOut && e.target === dlg && outside(e) && $('busy').hidden) dlg.close(); downOut = false; });
 }
 
 // ---------- マネーフォワードの固定資産台帳から入れる（はじめの1回） ----------
