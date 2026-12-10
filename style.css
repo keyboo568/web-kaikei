@@ -440,3 +440,8 @@ table.fa button { white-space: nowrap; }
 /* v0.12.6 ルールが複数／原価の科目 */
 .tag.rule.multi { color: #fff; background: #e8710a; border-color: #e8710a; font-weight: 600; }
 #list .cand-line .cost { color: #1a237e; border: 1px solid #1a237e; border-radius: 3px; padding: 0 4px; font-weight: 600; }
+
+/* v0.12.8 無視は離して灰色・確定した行は薄い緑 */
+#list .ops button.ign-btn { margin-left: 16px; color: var(--muted); border-color: #ccc; background: transparent; }
+#list tr.just-done td { background: rgba(26, 127, 55, .14) !important; transition: background .2s; }
+#list .ops button:disabled { opacity: .7; cursor: progress; }

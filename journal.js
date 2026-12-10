@@ -370,6 +370,9 @@ async function confirmRows(ids) {
   const ok = await saveOrReload(() => saveBatch({ put, del: [] }, '仕訳を確定: ' + put.length + '件'));
   if (ok) {
     for (const id of ids) picked.delete(id);
+    // 確定した行を薄い緑にしてから描き直す（v0.12.8）
+    const trs = ids.map((id) => document.querySelector('#list tr[data-id="' + id + '"]')).filter(Boolean);
+    if (trs.length) { trs.forEach((tr) => tr.classList.add('just-done')); await new Promise((res) => setTimeout(res, 700)); }
     renderAll();
     $('list-msg').innerHTML = '<span class="ok">' + put.length + '件を確定しました。</span>';
   }
@@ -435,7 +438,7 @@ function opsCell(r) {
   return (isComplete(d) ? '<button type="button" class="small primary" data-act="confirm" data-id="' + r.id + '">確定</button>' : '')
     // 候補があるときの「直して確定」はやめた（行を押せば開く。v0.12.4 代表者指示）
     + (d ? '' : '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">仕訳を入れる</button>')
-    + '<button type="button" class="small" data-act="ignore" data-id="' + r.id + '" title="口座間の振替で2行できたときの片方など。あとで戻せます">無視</button>';
+    + '<button type="button" class="small ign-btn" data-act="ignore" data-id="' + r.id + '" title="口座間の振替で2行できたときの片方など。あとで戻せます">無視</button>';
 }
 function pickCell(r) {
   if (r.journalized || r.ignored || !isComplete(drafts.get(r.id))) return '<td class="pick"></td>';
@@ -464,10 +467,17 @@ function setupJournalList() {
     if (b) {
       const r = rowById(b.dataset.id);
       if (!r) return;
-      if (b.dataset.act === 'confirm') confirmRows([r.id]);
+      if (b.dataset.act === 'confirm') {
+        // 押した手ごたえ：すぐ「確定中…」にして押せなくする（v0.12.8）
+        b.disabled = true; b.textContent = '確定中…';
+        confirmRows([r.id]).finally(() => { if (b.isConnected) { b.disabled = false; b.textContent = '確定'; } });
+      }
       else if (b.dataset.act === 'edit') openJournal({ stmt: r });
       else if (b.dataset.act === 'open') openJournal({ stmt: r, journal: journalById(r.journal) });
-      else if (b.dataset.act === 'ignore') setIgnored([r.id], true);
+      else if (b.dataset.act === 'ignore') {
+        // 押し間違い防止に確認を出す（v0.12.8 代表者指示）
+        if (confirm('この明細を無視しますか？（あとで戻せます）\n\n' + ymd(r.date) + '　' + r.desc + '　' + yen(Math.abs(r.amount)) + '円')) setIgnored([r.id], true);
+      }
       else if (b.dataset.act === 'restore') setIgnored([r.id], false);
       return;
     }
