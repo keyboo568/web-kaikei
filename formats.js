@@ -185,9 +185,13 @@
       if (pieces.length) pieces[0] = pieces[0].replace(PAYCOUNT, '').trim();
       pieces = pieces.filter(Boolean);
       let amount = null;
-      if (pieces.length) {
-        const last = pieces.length - 1, m = /(-?[0-9][0-9,]*)円$/.exec(pieces[last]);
-        if (m) { amount = num(m[1]); pieces[last] = pieces[last].slice(0, m.index).trim(); }
+      // 利用金額は「〜円」で終わるいちばん後ろの行。そのあとの行（ページ番号の「1」など）は捨てる（v0.12.3）
+      const last = pieces.map((x) => /(-?[0-9][0-9,]*)円$/.test(x)).lastIndexOf(true);
+      if (last >= 0) {
+        const m = /(-?[0-9][0-9,]*)円$/.exec(pieces[last]);
+        amount = num(m[1]);
+        pieces = pieces.slice(0, last + 1);
+        pieces[last] = pieces[last].slice(0, m.index).trim();
       }
       pieces = pieces.filter(Boolean);
       // 海外の利用（国名・換算レート）の行は memo に。ほかの続きの行（QUICPayの店名など）は利用先につなぐ
