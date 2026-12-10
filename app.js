@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.6';
+const VERSION = '0.12.7';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -733,6 +733,7 @@ function renderAll() {
 
 // ---------- タブ（取り込み／明細一覧／仕訳／マスタ） ----------
 function showTab(name) {
+  try { localStorage.setItem('wk_tab', name); } catch (e) { /* 覚えられなくても動く */ }   // 開き直しても同じタブに戻す（v0.12.7）
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   $('tab-import').hidden = name !== 'import';
   $('tab-list').hidden = name !== 'list';
@@ -791,7 +792,12 @@ async function enterMain() {
     await loadAll();
     const caught = await catchUpRaw();
     renderAll();
-    if (caught) $('preview').innerHTML = catchUpMessage(caught);
+    if (caught) { showTab('import'); $('preview').innerHTML = catchUpMessage(caught); }
+    else {
+      // 画面を開き直したら、前に見ていたタブを出す（v0.12.7 代表者指示）
+      const last = localStorage.getItem('wk_tab');
+      if (last && $('tab-' + last)) showTab(last);
+    }
     await depOnOpen();   // 月が変わっていたら、今月の減価償却の仕訳を足す（v0.11.0）
   } catch (e) {
     if (e instanceof AuthError) { onAuthError(e); return; }
