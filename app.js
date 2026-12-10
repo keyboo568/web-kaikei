@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.0';
+const VERSION = '0.12.1';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -257,7 +257,21 @@ function daysSince(iso) {
   return Math.round((t - d) / 86400000);
 }
 
+// 未照合の明細（未確定にあるのに確定のCSVに無かったもの）。解消するまで取り込みタブに出し続ける（v0.12.1）
+function renderUnmatched() {
+  const rows = allRows().filter((r) => r.unmatched && r.confirmed === false).sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (!rows.length) { $('unmatched').innerHTML = ''; return; }
+  $('unmatched').innerHTML = '<h2>未照合の明細 <span class="ng">' + rows.length + '件</span></h2>'
+    + '<p class="muted">未確定で入れたのに、確定のCSVに無かった明細です。取り消しか、翌月の請求に回ったのかもしれません。次の確定のCSVで見つかれば、そのとき確定済みになります。</p>'
+    + '<table class="rows"><thead><tr><th>カード</th><th>日付</th><th>利用先</th><th class="num">金額</th><th>仕訳</th><th>未照合にした日</th></tr></thead><tbody>'
+    + rows.map((r) => { const acc = F.accountById(r.account);
+      return '<tr><td>' + esc(acc ? acc.name : r.account) + '</td><td>' + ymd(r.date) + '</td><td class="name">' + esc(r.desc) + (r.memo ? '<div class="muted">' + esc(r.memo) + '</div>' : '') + '</td>'
+        + '<td class="num">' + yen(r.amount) + '</td><td>' + (r.journalized ? '仕訳済み' : r.ignored ? '無視' : '<span class="muted">まだ</span>') + '</td><td>' + ymd((r.unmatchedAt || '').slice(0, 10)) + '</td></tr>'; }).join('')
+    + '</tbody></table>';
+}
+
 function renderStatus() {
+  renderUnmatched();
   const rows = allRows();
   let red = 0, yellow = 0;
   const html = F.ACCOUNTS.map((a) => {
@@ -317,12 +331,13 @@ async function saveRows(add, done, now, upd) {
 // ---------- カードの確定前・確定後の照合（v0.12.0・設計書 決定22） ----------
 // res：F.readFile の結果　accRows：同じ口座の取り込み済みの明細　used：この回でもう組にした確定前の明細のid（二重に組にしない）
 // 結果：fresh 新しく入る／dup 重複で飛ばす／before 記帳開始より前
-//       match 確定前と一致（確定済みにする）／diff 確定前と金額だけ違う／missing 確定前にあったのに確定後に無い（知らせるだけ）
+//       match 未確定と一致（確定済みにする）／diff 未確定と金額だけ違う／missing 未確定にあるのに確定に無い（「未照合」にして残す。v0.12.1）
+//       reconcile 未確定の明細と照合した（取り込む前に、キャンセルか追加かを聞く）
 function classifyImport(res, accRows, used) {
   used = used || new Set();
   const before = res.rows.filter((r) => r.date < F.START_DATE);
   const rows = res.rows.filter((r) => r.date >= F.START_DATE);
-  const empty = { match: [], diff: [], missing: [] };
+  const empty = { match: [], diff: [], missing: [], reconcile: false };
   if (res.format.pre) {
     // 確定前の貼り付け：確定前・確定後とも、取り込み済みと同じ利用は飛ばす（同じ画面を何度貼ってもよい）
     const m = F.matchRows(rows, accRows);
@@ -334,12 +349,13 @@ function classifyImport(res, accRows, used) {
   const m = F.matchRows(cls.fresh, pre);
   for (const [, o] of m.same.concat(m.diff)) used.add(o.id);
   const last = rows.reduce((x, r) => (r.date > x ? r.date : x), '');
-  return { fresh: m.rest, dup: cls.dup, before, match: m.same, diff: m.diff, missing: m.left.filter((o) => o.date <= last) };
+  // 前の照合ですでに「未照合」になっているものは、もう一度は出さない（取り込みタブの「未照合の明細」に出ている）
+  return { fresh: m.rest, dup: cls.dup, before, match: m.same, diff: m.diff, missing: m.left.filter((o) => o.date <= last && !o.unmatched), reconcile: true };
 }
 // 確定前の明細を、確定後のCSVの行で「確定済み」にする書き換え。仕訳がまだなら確定後の利用先・金額にそろえる。
 // 仕訳済みなら明細の金額は変えず、確定後の金額だけ残す（仕訳は勝手に直さない）
 function confirmPatch(n, o, src, now) {
-  const p = { confirmed: true, confirmedAt: now, confirmSource: src };
+  const p = { confirmed: true, confirmedAt: now, confirmSource: src, unmatched: undefined, unmatchedAt: undefined, unmatchedSource: undefined };
   if (n.payDate) p.payDate = n.payDate;
   if (n.billed != null) p.billed = n.billed;
   if (!o.journalized) {
@@ -347,6 +363,11 @@ function confirmPatch(n, o, src, now) {
     if (n.amount !== o.amount) { p.preAmount = o.amount; p.amount = n.amount; }
   } else if (n.amount !== o.amount) p.confirmedAmount = n.amount;
   return p;
+}
+
+// 未確定にあるのに確定のCSVに無い明細：「未照合」にして残す（あとの確定のCSVで見つかれば、そのとき確定済みにする）
+function unmatchPatch(src, now) {
+  return { unmatched: true, unmatchedAt: now, unmatchedSource: src };
 }
 
 // 置き場に原本はあるのに、まだ明細に直していないCSVを、開いたときに自動で明細にする
@@ -378,6 +399,7 @@ async function catchUpRaw() {
       (add[fy] = add[fy] || []).push(row);
     }
     for (const [nr, o] of cls.match.concat(cls.diff)) upd[o.id] = confirmPatch(nr, o, t.path, nowIso);
+    for (const o of cls.missing) upd[o.id] = unmatchPatch(t.path, nowIso);
     doneNow[t.path] = cls.fresh.length;
     n += cls.fresh.length;
   }
@@ -397,6 +419,41 @@ function catchUpMessage(r) {
       + r.failed.map((f) => '<tr><td class="name">' + esc(f.name) + '</td><td>' + esc(f.error) + '</td></tr>').join('') + '</tbody></table></details>';
   }
   return h;
+}
+
+// ---------- 未確定の明細の貼り付け（v0.12.1） ----------
+// 読める形なら、ファイルを落としたときと同じ確認に進む。まだ読めない形なら、原本だけ置き場に残す（読み取る仕組みを足したら、もう一度貼ってもらう）
+async function readPaste() {
+  const text = $('paste-text').value.trim();
+  const card = $('paste-card').value, acc = F.accountById(card);
+  showError('');
+  if (!text) { showError('貼り付ける欄が空です。カードの画面の文字を貼り付けてください。'); return; }
+  const t = new Date();
+  const stamp = today().replace(/-/g, '') + '_' + String(t.getHours()).padStart(2, '0') + String(t.getMinutes()).padStart(2, '0');
+  const file = new File([text + '\n'], acc.name + '_未確定_' + stamp + '.txt', { type: 'text/plain' });
+  const res = F.readFile(await file.arrayBuffer());
+  if (!res.error && !res.format.pre) { showError('貼り付けは未確定の明細だけです。確定のCSVは、上の「明細CSVの取り込み」からファイルで入れてください。'); return; }
+  if (!res.error && res.account.id !== card) { showError('選んだカード（' + acc.name + '）と違うカードの明細です（' + res.account.name + '）。カードを選び直してください。'); return; }
+  if (!res.error) { handleFiles([file]); return; }
+  // まだ読めない形：原本だけ保存する
+  if (!confirm(acc.name + 'の未確定の明細は、まだ読み取れない形です。\n貼り付けた文字を原本として置き場に保存しますか？（明細にはまだ入りません。読み取れるようにしたら、もう一度貼り付けてください）')) return;
+  try {
+    busyOn('原本を保存しています…');
+    await checkRepo();
+    const saved = await uploadRaw(IMPORT_DIR + '/' + today(), cleanName(file.name), await file.arrayBuffer());
+    // 「明細に直し終わった」記録に入れておく（開いたときの自動の読み直しで、読めないと毎回出ないように）
+    await loadAll();
+    const files = Object.assign({}, sources.data.files, { [saved.path]: { rows: 0, at: new Date().toISOString(), unread: true, card } });
+    await putFile(SOURCES_PATH, new TextEncoder().encode(JSON.stringify({ files }, null, 1)), '未確定の明細の原本を保存（まだ読めない形）: ' + saved.path, sources.sha);
+    await loadAll();
+    $('paste-text').value = '';
+    $('preview').innerHTML = '<p class="skip done">' + esc(acc.name) + 'の未確定の明細を、原本として保存しました（' + esc(saved.path) + '）。まだ明細には入っていません。</p>';
+  } catch (e) {
+    if (e instanceof AuthError) { onAuthError(e); return; }
+    showError('保存できませんでした：' + e.message);
+  } finally {
+    busyOff();
+  }
 }
 
 // ---------- ドロップ → 読み込み → 取り込む前の確認 ----------
@@ -455,17 +512,17 @@ function rowTable(list, acc) {
     + '</tbody></table>';
 }
 
-// 確定前と金額が違う明細（[確定後の行, 確定前の明細]）
+// 未確定と金額が違う明細（[確定の行, 未確定の明細]）
 function diffTable(pairs) {
-  return '<table class="rows"><thead><tr><th>日付</th><th>利用先</th><th class="num">確定前</th><th class="num">確定後</th><th class="num">差</th><th></th></tr></thead><tbody>'
+  return '<table class="rows"><thead><tr><th>日付</th><th>利用先</th><th class="num">未確定</th><th class="num">確定</th><th class="num">差</th><th></th></tr></thead><tbody>'
     + pairs.map(([n, o]) => '<tr><td>' + md(n.date) + '</td><td class="name">' + esc(n.desc) + '</td><td class="num">' + yen(o.amount) + '</td><td class="num">' + yen(n.amount) + '</td>'
-      + '<td class="num ng">' + yen(n.amount - o.amount) + '</td><td>' + (o.journalized ? '<span class="ng">仕訳済み：仕訳は直しません。必要なら「仕訳」タブで直してください</span>' : '<span class="muted">確定後の金額にそろえます</span>') + '</td></tr>').join('')
+      + '<td class="num ng">' + yen(n.amount - o.amount) + '</td><td>' + (o.journalized ? '<span class="ng">仕訳済み：仕訳は直しません。必要なら「仕訳」タブで直してください</span>' : '<span class="muted">確定の金額にそろえます</span>') + '</td></tr>').join('')
     + '</tbody></table>';
 }
 
 function renderPreview() {
   const items = pending || [];
-  let totalNew = 0, totalMatch = 0;
+  let totalNew = 0, totalMatch = 0, totalMissing = 0, reconcile = false;
   const blocks = items.map((it) => {
     const head = '<div class="file-head"><b>' + esc(it.file.name) + '</b></div>';
     if (it.error) return '<div class="file skip">' + head + '<p>' + esc(it.error) + '</p></div>';
@@ -478,33 +535,39 @@ function renderPreview() {
       info += '<br>' + ymd(r.payDate) + ' 払いの請求　合計 ' + yen(r.total) + '円 '
         + (okSum ? '<span class="ok">（明細の合計と一致）</span>' : '<span class="ng">（明細の合計 ' + yen(r.sumBilled) + '円と合いません）</span>');
     }
-    if (r.format.pre) info += '<br><span class="tag">確定前</span> まだ請求が確定していない明細として入れます。確定後のCSVを取り込んだとき、1件ずつ照合します';
+    if (r.format.pre) info += '<br><span class="tag">未確定</span> まだ請求が確定していない明細として入れます。確定のCSVを取り込んだとき、1件ずつ照合します';
+    if (c.reconcile) { reconcile = true; info += '<br><b>未確定の明細と1件ずつ照合しました。</b>'; }
     totalMatch += c.match.length + c.diff.length;
+    totalMissing += c.missing.length;
     const parts = [
-      '<span class="ok">新しく入る ' + c.fresh.length + '件</span>',
+      '<span class="ok">' + (c.reconcile ? '確定にだけある（未仕訳に追加） ' : '新しく入る ') + c.fresh.length + '件</span>',
       '<span class="skip">' + (r.format.pre ? '取り込み済みなので飛ばす ' : '重複として飛ばす ') + c.dup.length + '件</span>',
     ];
-    if (c.match.length) parts.push('<span class="ok">確定前と一致（確定済みにする） ' + c.match.length + '件</span>');
-    if (c.diff.length) parts.push('<span class="ng">確定前と金額が違う ' + c.diff.length + '件</span>');
-    if (c.missing.length) parts.push('<span class="ng">確定前にあったのに、このCSVに無い ' + c.missing.length + '件</span>');
+    if (c.match.length) parts.push('<span class="ok">未確定と一致（確定済みにする） ' + c.match.length + '件</span>');
+    if (c.diff.length) parts.push('<span class="ng">未確定と金額が違う ' + c.diff.length + '件</span>');
+    if (c.missing.length) parts.push('<span class="ng">未確定にあるのに確定に無い（未照合にする） ' + c.missing.length + '件</span>');
     if (c.before.length) parts.push('<span class="muted">記帳開始（' + ymd(F.START_DATE) + '）より前なので飛ばす ' + c.before.length + '件</span>');
     return '<div class="file">' + head + '<p>' + info + '</p><p>' + parts.join('　') + '</p>'
-      + (c.diff.length ? '<details open><summary>確定前と金額が違う明細</summary>' + diffTable(c.diff) + '</details>' : '')
-      + (c.missing.length ? '<details open><summary>確定前にあったのに、このCSVに無い明細（取り消し・翌月回しかもしれません。明細はそのまま残します）</summary>' + rowTable(c.missing, acc) + '</details>' : '')
-      + (c.fresh.length ? '<details open><summary>新しく入る明細</summary>' + rowTable(c.fresh, acc) + '</details>' : '')
-      + (c.match.length ? '<details><summary>確定前と一致した明細</summary>' + rowTable(c.match.map(([n]) => n), acc) + '</details>' : '')
+      + (c.fresh.length ? '<details open><summary>' + (c.reconcile ? '確定にだけある明細（未仕訳に追加する）' : '新しく入る明細') + '</summary>' + rowTable(c.fresh, acc) + '</details>' : '')
+      + (c.diff.length ? '<details open><summary>未確定と金額が違う明細</summary>' + diffTable(c.diff) + '</details>' : '')
+      + (c.missing.length ? '<details open><summary>未確定にあるのに確定に無い明細（取り消し・翌月回しかもしれません。消さずに「未照合」として残します）</summary>' + rowTable(c.missing, acc) + '</details>' : '')
+      + (c.match.length ? '<details><summary>未確定と一致した明細</summary>' + rowTable(c.match.map(([n]) => n), acc) + '</details>' : '')
       + (c.dup.length ? '<details><summary>' + (r.format.pre ? '取り込み済みなので飛ばす明細' : '重複として飛ばす明細') + '</summary>' + rowTable(c.dup, acc) + '</details>' : '')
       + (c.before.length ? '<details><summary>記帳開始より前の明細</summary>' + rowTable(c.before, acc) + '</details>' : '')
       + '</div>';
   }).join('');
   const canImport = items.some((it) => it.cls);
-  const label = totalNew || totalMatch
-    ? [totalNew ? totalNew + '件を取り込む' : '', totalMatch ? totalMatch + '件を確定済みにする' : ''].filter(Boolean).join('・')
-    : '原本だけ保存する';
-  $('preview').innerHTML = '<h2>取り込む前の確認</h2>' + blocks
+  let label = totalNew ? totalNew + '件を取り込む' : '原本だけ保存する';
+  let ask = '';
+  if (reconcile) {
+    // 確定のCSVで未確定と照合したとき：キャンセルするか、照合して確定にだけある明細を未仕訳に追加するかを聞く（v0.12.1）
+    label = '照合する（確定にだけある ' + totalNew + '件を未仕訳に追加' + (totalMatch ? '・' + totalMatch + '件を確定済み' : '') + (totalMissing ? '・' + totalMissing + '件を未照合' : '') + '）';
+    ask = '<p class="ask"><b>どうしますか？</b>「照合する」を押すと、確定にだけある明細を未仕訳に追加し、一致したものを確定済みに、確定に無いものを未照合にします。「キャンセル」なら何も変えません。</p>';
+  }
+  $('preview').innerHTML = '<h2>取り込む前の確認</h2>' + blocks + ask
     + '<div class="actions">'
     + (canImport ? '<button id="do-import" class="primary">' + label + '</button>' : '')
-    + '<button id="cancel-import">やめる</button></div>';
+    + '<button id="cancel-import">' + (reconcile ? 'キャンセル' : 'やめる') + '</button></div>';
   if (canImport) $('do-import').addEventListener('click', doImport);
   $('cancel-import').addEventListener('click', () => { pending = null; $('preview').innerHTML = ''; });
   $('preview').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -537,12 +600,15 @@ async function doImport() {
         });
       }
       for (const [r, o] of it.cls.match.concat(it.cls.diff)) upd[o.id] = confirmPatch(r, o, it.rawPath, now);
+      for (const o of it.cls.missing) upd[o.id] = unmatchPatch(it.rawPath, now);
     }
     await saveRows(add, done, now, upd);
-    const n = Object.values(add).reduce((s, a) => s + a.length, 0), nu = Object.keys(upd).length;
+    const n = Object.values(add).reduce((s, a) => s + a.length, 0);
+    const nc = Object.values(upd).filter((p) => p.confirmed).length, nm = Object.values(upd).filter((p) => p.unmatched).length;
     pending = null;
     if ($('paste-text')) $('paste-text').value = '';
-    $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。' + (nu ? '確定前の明細 ' + nu + '件を確定済みにしました。' : '') + '</p>';
+    $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。' + (nc ? '未確定の明細 ' + nc + '件を確定済みにしました。' : '')
+      + (nm ? '<span class="ng">未確定にあるのに確定に無い ' + nm + '件を「未照合」にしました（上の「未照合の明細」に出ています）。</span>' : '') + '</p>';
     busyOn('一覧を更新しています…');
     await loadAll();
     renderAll();
@@ -615,7 +681,7 @@ function renderList() {
       const sub = [r.kind, r.partner, r.memo].filter(Boolean).map((x) => '<div class="muted">' + esc(x) + '</div>').join('');
       const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
         + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '')
-        + (r.confirmed === false ? '<div><span class="tag">確定前</span></div>' : '');
+        + (r.confirmed === false ? '<div><span class="tag' + (r.unmatched ? ' ng' : '') + '">' + (r.unmatched ? '未照合' : '未確定') + '</span></div>' : '');
       return '<tr' + (r.ignored ? ' class="ignored"' : ' class="tap"') + ' data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
         + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
         + '<td class="num muted">' + yen(r.balance) + '</td>'
@@ -672,14 +738,8 @@ function setupDrop() {
   window.addEventListener('drop', () => { depth = 0; dz.classList.remove('over'); });
   $('pick').addEventListener('click', () => $('file-input').click());
   $('file-input').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
-  // オリコの確定前：画面の文字を貼り付けて読む（原本は .txt で残す。v0.12.0）
-  $('paste-read').addEventListener('click', () => {
-    const text = $('paste-text').value.trim();
-    if (!text) { showError('貼り付ける欄が空です。オリコの「ご利用明細」の画面の文字を貼り付けてください。'); return; }
-    const t = new Date();
-    const stamp = today().replace(/-/g, '') + '_' + String(t.getHours()).padStart(2, '0') + String(t.getMinutes()).padStart(2, '0');
-    handleFiles([new File([text + '\n'], 'オリコ_確定前_' + stamp + '.txt', { type: 'text/plain' })]);
-  });
+  // 未確定の明細：カードの画面の文字を貼り付けて読む（原本は .txt で残す。v0.12.0／カードを選ぶ形は v0.12.1）
+  $('paste-read').addEventListener('click', () => { if ($('busy').hidden) readPaste(); });
 }
 
 // ---------- 起動 ----------

@@ -426,3 +426,8 @@ table.fa button { white-space: nowrap; }
 .paste-box p { margin: 0; font-size: 13px; }
 .paste-box textarea { font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); resize: vertical; }
 .paste-box button { justify-self: start; }
+/* 確定のCSVで照合するときの問いかけ・未照合（v0.12.1） */
+.paste-box label { font-size: 14px; }
+.paste-box select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+#preview .ask { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 8px; }
+.tag.ng { color: var(--ng, #c0392b); border-color: var(--ng, #c0392b); }
