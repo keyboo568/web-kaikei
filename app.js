@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.1';
+const VERSION = '0.12.2';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -270,8 +270,38 @@ function renderUnmatched() {
     + '</tbody></table>';
 }
 
+// 「まだ読めない形」で原本だけ残した未確定の貼り付け（sources.json の unread）。
+// 読めるようになったものは、ボタンで確認画面に進める（勝手には取り込まない。v0.12.2）
+function renderUnread() {
+  const list = Object.entries(sources.data.files).filter(([, v]) => v.unread).map(([p, v]) => ({ p, v, t: tree.find((x) => x.path === p) })).filter((x) => x.t);
+  if (!list.length) { $('unread').innerHTML = ''; return; }
+  $('unread').innerHTML = '<h2>まだ明細にしていない未確定の原本 <span class="skip">' + list.length + '件</span></h2>'
+    + '<p class="muted">貼り付けたときに読めなかった原本です。読める形になったものは「確認して取り込む」から入れられます（取り込む前に中身を確認できます）。</p>'
+    + '<table class="rows"><tbody>' + list.map((x) => { const acc = F.accountById(x.v.card);
+      return '<tr><td>' + esc(acc ? acc.name : '') + '</td><td class="name">' + esc(x.p.slice(x.p.lastIndexOf('/') + 1)) + '</td><td>' + ymd((x.v.at || '').slice(0, 10)) + '</td>'
+        + '<td><button type="button" class="small" data-unread="' + esc(x.p) + '">確認して取り込む</button></td></tr>'; }).join('') + '</tbody></table>';
+}
+async function importUnread(path) {
+  const t = tree.find((x) => x.path === path);
+  if (!t || !$('busy').hidden) return;
+  try {
+    busyOn('原本を読んでいます…');
+    const bytes = await readBlobBytes(t.sha);
+    busyOff();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const res = F.readFile(bytes);
+    if (res.error) { showError(name + ' は、まだ読めない形です（' + res.error + '）'); return; }
+    await handleFiles([new File([bytes], name, { type: 'text/plain' })]);
+  } catch (e) {
+    busyOff();
+    if (e instanceof AuthError) { onAuthError(e); return; }
+    showError('読めませんでした：' + e.message);
+  }
+}
+
 function renderStatus() {
   renderUnmatched();
+  renderUnread();
   const rows = allRows();
   let red = 0, yellow = 0;
   const html = F.ACCOUNTS.map((a) => {
@@ -357,6 +387,7 @@ function classifyImport(res, accRows, used) {
 function confirmPatch(n, o, src, now) {
   const p = { confirmed: true, confirmedAt: now, confirmSource: src, unmatched: undefined, unmatchedAt: undefined, unmatchedSource: undefined };
   if (n.payDate) p.payDate = n.payDate;
+  if (n.card && !o.card) p.card = n.card;   // 未確定の画面にカード番号が無いとき（JCB）は、確定のCSVの番号を入れる
   if (n.billed != null) p.billed = n.billed;
   if (!o.journalized) {
     p.desc = n.desc;
@@ -740,6 +771,7 @@ function setupDrop() {
   $('file-input').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
   // 未確定の明細：カードの画面の文字を貼り付けて読む（原本は .txt で残す。v0.12.0／カードを選ぶ形は v0.12.1）
   $('paste-read').addEventListener('click', () => { if ($('busy').hidden) readPaste(); });
+  $('unread').addEventListener('click', (e) => { const b = e.target.closest('[data-unread]'); if (b) importUnread(b.dataset.unread); });
 }
 
 // ---------- 起動 ----------

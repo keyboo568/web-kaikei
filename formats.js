@@ -164,38 +164,76 @@
   ];
 
   // ---------- オリコの確定前（Webの「ご利用明細」の画面を貼り付けた文字。v0.12.0・決定22） ----------
-  // 1件は「* 2026年11月5日1回ＮＩＮＴＥＮＤＯ　ＳＴＯＲＥ7,980円」の1行。
-  // 海外の利用は2〜3行：「* 日付1回利用先」「UNITED STATES　18」「換算ﾚｰﾄ/166.1112円2,990円」（最後の「〜円」が利用金額）
-  const PASTE_ORICO = { id: 'orico_pre', label: 'オリコの形（確定前・画面の貼り付け）', dedupe: 'fuzzy', pre: true };
-  const isOricoPaste = (text) => /ご利用先など/.test(text) && /^\s*\*\s*\d{4}年\d{1,2}月\d{1,2}日/m.test(text);
+  // 画面からのコピーの仕方で、形が2つある（v0.12.2）
+  //   A：1件が1行「* 2026年11月5日1回ＮＩＮＴＥＮＤＯ　ＳＴＯＲＥ7,980円」
+  //   B：1項目が1行「2026年12月5日」「1回」「マツクデリバリ－」「3,130円」
+  // どちらも、海外の利用は国名・外貨・換算レートの行が続き（memo に入れる）、QUICPayは「ＱＵＩＣＰａｙ利用分」「ＱＰ／ローソン」の2行（利用先は2行をつなぐ）。
+  // 最後の「〜円」が利用金額。「ご利用金額」の見出しより前（「2026年12月10日現在」など）は読まない
+  const PASTE_ORICO = { id: 'orico_pre', label: 'オリコの形（未確定・画面の貼り付け）', dedupe: 'fuzzy', pre: true };
+  const ORICO_DATE = /^\*?\s*(\d{4}年\d{1,2}月\d{1,2}日)(.*)$/;
+  const PAYCOUNT = /^(\d+回|リボ|ボーナス[^\s\d]*)/;
+  const isOricoPaste = (text) => /ご利用先など/.test(text) && /支払回数/.test(text) && /^\*?\s*\d{4}年\d{1,2}月\d{1,2}日/m.test(text);
   function readOricoPaste(text) {
-    const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    let lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    const h = lines.findIndex((l) => l === 'ご利用金額');
+    if (h >= 0) lines = lines.slice(h + 1);
     const out = [];
     let cur = null;
-    const amt = /(-?[0-9][0-9,]*)円$/;
     const finish = () => {
       if (!cur) return;
-      if (cur.amount == null && cur.extra.length) {
-        const last = cur.extra[cur.extra.length - 1], m = amt.exec(last);
-        if (m) { cur.amount = num(m[1]); cur.extra[cur.extra.length - 1] = last.slice(0, m.index); }
+      let pieces = cur.pieces.map((x) => x.trim()).filter(Boolean);
+      if (pieces.length) pieces[0] = pieces[0].replace(PAYCOUNT, '').trim();
+      pieces = pieces.filter(Boolean);
+      let amount = null;
+      if (pieces.length) {
+        const last = pieces.length - 1, m = /(-?[0-9][0-9,]*)円$/.exec(pieces[last]);
+        if (m) { amount = num(m[1]); pieces[last] = pieces[last].slice(0, m.index).trim(); }
       }
-      const memo = cur.extra.map((s) => s.replace(/[\s　]+/g, ' ').trim()).filter(Boolean).join(' ');
-      out.push({ last4: ACCOUNTS.find((a) => a.id === 'orico').last4[0], date: cur.date, amount: cur.amount, desc: cur.desc, ...(memo ? { memo } : {}) });
+      pieces = pieces.filter(Boolean);
+      // 海外の利用（国名・換算レート）の行は memo に。ほかの続きの行（QUICPayの店名など）は利用先につなぐ
+      const fi = pieces.findIndex((x, i) => i > 0 && /換算|UNITED|[A-Z]{3,}\s+[0-9.,]+$/.test(x));
+      const descParts = fi > 0 ? pieces.slice(0, fi) : pieces;
+      const memo = fi > 0 ? pieces.slice(fi).map((x) => x.replace(/[\s　]+/g, ' ')).join(' ') : '';
+      out.push({ last4: ACCOUNTS.find((a) => a.id === 'orico').last4[0], date: cur.date, amount, desc: descParts.join('　'), ...(memo ? { memo } : {}) });
       cur = null;
     };
     for (const line of lines) {
-      const m = /^\*\s*(\d{4}年\d{1,2}月\d{1,2}日)\s*(\d+回|リボ|ボーナス\S*?)?\s*(.*)$/.exec(line);
-      if (m) {
-        finish();
-        let rest = m[3], amount = null;
-        const a = amt.exec(rest);
-        if (a) { amount = num(a[1]); rest = rest.slice(0, a.index); }
-        cur = { date: date(m[1]), desc: clean(rest), amount, extra: [] };
-      } else if (cur && /^\*/.test(line)) finish();   // 「* オリコ」など、明細でない行
-      else if (cur) cur.extra.push(line);
+      const m = ORICO_DATE.exec(line);
+      if (m && (m[2].trim() === '' || PAYCOUNT.test(m[2].trim()))) { finish(); cur = { date: date(m[1]), pieces: [m[2]] }; }
+      else if (/^\*\s*\S{0,3}$/.test(line)) finish();   // 「* オリコ」「* 1」など、明細でない行
+      else if (cur) cur.pieces.push(line);
     }
     finish();
     return { rows: out };
+  }
+
+  // ---------- JCBの未確定（MyJCBの「ご利用明細（未確定）」の画面を貼り付けた文字。v0.12.2） ----------
+  // 1件は4行：「2026/11/30」「BB-EPOCH EU ST PETER PORT」「1回払い」「9,980円」。件と件の間は空の行
+  // 画面にカード番号が無いので、カード番号は入れない
+  const PASTE_JCB = { id: 'jcb_pre', label: 'JCBの形（未確定・画面の貼り付け）', dedupe: 'fuzzy', pre: true };
+  const isJcbPaste = (text) => /ご利用先など/.test(text) && /支払区分/.test(text) && /^\s*\d{4}\/\d{1,2}\/\d{1,2}\s*$/m.test(text);
+  function readJcbPaste(text) {
+    const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const out = [];
+    let cur = null;
+    const finish = () => {
+      if (!cur) return;
+      const amtIdx = cur.lines.map((l) => /^-?[0-9][0-9,]*円$/.test(l)).lastIndexOf(true);
+      const amount = amtIdx >= 0 ? num(cur.lines[amtIdx]) : null;
+      const rest = cur.lines.filter((l, i) => i !== amtIdx);
+      const desc = rest.shift() || '';
+      const kubun = rest.findIndex((l) => /払い|回払|リボ|ボーナス/.test(l));
+      const pay = kubun >= 0 ? rest.splice(kubun, 1)[0] : '';
+      const memo = rest.concat(pay && pay !== '1回払い' ? [pay] : []).join(' ');
+      out.push({ date: cur.date, amount, desc: clean(desc), ...(memo ? { memo } : {}) });
+      cur = null;
+    };
+    for (const line of lines) {
+      if (/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(line)) { finish(); cur = { date: date(line), lines: [] }; }
+      else if (cur) cur.lines.push(line);
+    }
+    finish();
+    return { rows: out, accountId: 'jcb' };
   }
 
   // 確定前と確定後で、同じ利用か（利用先の書き方が少し違う：海外の利用は確定後に国名・換算レートが続く、返金は確定前に【減額】が付く）
@@ -203,7 +241,8 @@
   function sameDesc(a, b) {
     const x = normDesc(a), y = normDesc(b);
     if (x === y) return true;
-    return Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x));
+    // 片方がもう片方に含まれていれば同じとみなす（日付と金額が同じことも見るので、取り違えは少ない。v0.12.2 で頭だけ→含むに広げた）
+    return Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x));
   }
   // 新しい行（news）と、取り込み済みの行（olds）を1件ずつ組にする（同じ口座の中で使う）
   //   same：日付・金額・利用先が同じ　diff：日付・利用先が同じで金額だけ違う　rest：組にならなかった新しい行　left：組にならなかった取り込み済みの行
@@ -226,6 +265,7 @@
   function readFile(buf) {
     const { text, enc } = decode(buf);
     if (isOricoPaste(text)) return finishRead(enc, PASTE_ORICO, readOricoPaste(text));
+    if (isJcbPaste(text)) return finishRead(enc, PASTE_JCB, readJcbPaste(text));
     const rows = parseCSV(text);
     const f = FORMATS.find((x) => x.detect(rows));
     if (!f) return { enc, error: '形が分からないCSVです（まだ登録されていない銀行・カードの形）' };
@@ -235,6 +275,13 @@
     if (!res.rows.length) return { enc, format: f, error: '明細が1件も読み取れませんでした' };
     const bad = res.rows.filter((r) => !r.date || r.amount == null);
     if (bad.length) return { enc, format: f, error: '日付か金額を読めない行が ' + bad.length + ' 行あります' };
+    // カード番号が無い形（JCBの未確定の画面など）は、口座だけ決めて、カード番号は空のまま（確定のCSVと照合したときに入る）
+    if (res.accountId) {
+      const account = accountById(res.accountId);
+      for (const r of res.rows) { r.account = account.id; delete r.last4; }
+      const { accountId, ...rest } = res;
+      return { enc, format: f, account, ...rest };
+    }
     const lasts = [...new Set(res.rows.map((r) => r.last4))];
     const accs = lasts.map(accountByLast4);
     if (accs.some((a) => !a)) {
