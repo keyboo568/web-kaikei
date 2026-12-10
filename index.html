@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.10.7">
+<link rel="stylesheet" href="style.css?v=0.11.0">
 </head>
 <body>
 <header>
@@ -35,6 +35,7 @@
       <button type="button" data-tab="journal">仕訳</button>
       <button type="button" data-tab="report">レポート</button>
       <button type="button" data-tab="analysis">分析</button>
+      <button type="button" data-tab="assets">固定資産</button>
       <button type="button" data-tab="master">マスタ</button>
     </nav>
 
@@ -130,6 +131,18 @@
       <div id="analysis"></div>
     </div>
 
+    <!-- 固定資産台帳（v0.11.0）：毎月の減価償却の仕訳はここから作る -->
+    <div id="tab-assets" hidden>
+      <div class="filter">
+        <label>年度 <select id="fa-fy"></select></label>
+        <button type="button" id="fa-new" class="primary">＋ 資産を足す</button>
+      </div>
+      <p class="muted">毎月の減価償却の仕訳（月末の日付）は、この台帳から自動で作ります。台帳を直すと、仕訳も合わせて作り直します。</p>
+      <p id="fa-sum" class="muted"></p>
+      <p id="fa-msg"></p>
+      <div id="fa-list"></div>
+    </div>
+
     <!-- マスタ（勘定科目・小科目・取引先・部門・税区分） -->
     <div id="tab-master" hidden>
       <nav id="mtabs" class="subtabs">
@@ -151,6 +164,7 @@
 </main>
 
 <!-- マスタを足す・直す小窓 -->
+<dialog id="fa-dialog"><div id="fa-form"></div></dialog>
 <dialog id="m-dialog">
   <form id="m-form">
     <h2 id="m-title"></h2>
@@ -201,13 +215,14 @@
 <!-- PDF（印刷）用。印刷のときだけこれを出す -->
 <div id="print"></div>
 
-<script src="formats.js?v=0.10.7"></script>
-<script src="master.js?v=0.10.7"></script>
-<script src="journal.js?v=0.10.7"></script>
-<script src="reports.js?v=0.10.7"></script>
-<script src="ledger.js?v=0.10.7"></script>
-<script src="bankcheck.js?v=0.10.7"></script>
-<script src="analysis.js?v=0.10.7"></script>
-<script src="app.js?v=0.10.7"></script>
+<script src="formats.js?v=0.11.0"></script>
+<script src="master.js?v=0.11.0"></script>
+<script src="journal.js?v=0.11.0"></script>
+<script src="reports.js?v=0.11.0"></script>
+<script src="ledger.js?v=0.11.0"></script>
+<script src="bankcheck.js?v=0.11.0"></script>
+<script src="analysis.js?v=0.11.0"></script>
+<script src="assets.js?v=0.11.0"></script>
+<script src="app.js?v=0.11.0"></script>
 </body>
 </html>

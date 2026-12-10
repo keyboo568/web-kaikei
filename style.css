@@ -407,3 +407,17 @@ body.report-on main { max-width: none; }
 .ytable small { font-size: 11px; }
 .ytable small.up { color: var(--ok); }
 .ytable small.down { color: var(--ng); }
+
+/* 固定資産台帳（v0.11.0） */
+#fa-dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); padding: 16px 20px; width: min(520px, 94vw); }
+#fa-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+#fa-dialog h2 { margin: 0 0 12px; }
+#fa-form { display: grid; gap: 8px; }
+#fa-form label { display: grid; gap: 4px; font-size: 14px; }
+#fa-form input, #fa-form select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+#fa-form .row { display: flex; gap: 8px; margin-top: 6px; }
+#fa-form p { margin: 0; font-size: 13px; }
+table.fa tr.total td { font-weight: 600; border-top: 2px solid var(--line); }
+table.fa td.name { min-width: 220px; }
+table.fa td.nw, table.fa td.num, table.fa th { white-space: nowrap; }
+table.fa button { white-space: nowrap; }

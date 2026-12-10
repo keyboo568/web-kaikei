@@ -320,6 +320,7 @@ async function saveBatch(ch, message) {
   for (const fy of touchedS) {
     files.push({ path: STATEMENT_DIR + '/' + fy + '.json', text: jsonText(stmts[fy].data), base: stmts[fy].sha, set: (s) => { stmts[fy].sha = s; } });
   }
+  for (const f of ch.extra || []) files.push(f);   // いっしょに保存するほかのファイル（固定資産台帳など。v0.11.0）
   if (ch.rules) {
     files.push({ path: RULES_PATH, text: jsonText({ rules: ch.rules }), base: rulesF.sha, set: (s) => { rulesF = { data: { rules: ch.rules }, sha: s }; } });
   }
@@ -998,7 +999,7 @@ function renderJournals() {
     + list.map((j) => {
       const memos = [...new Set(j.lines.map((l) => l.memo).filter(Boolean))];
       return '<tr class="tap" data-jid="' + j.id + '"><td>' + ymd(j.date) + '</td><td>' + side(j, 'dr') + '</td><td>' + side(j, 'cr') + '</td><td class="name">' + memos.map(esc).join('<br>')
-        + (j.adjust ? '<div class="adjtag">決算整理</div>' : '') + (j.src === 'manual' ? '<div class="muted">手入力</div>' : '') + '</td><td><button type="button" class="small" data-jid="' + j.id + '">見る・直す</button></td></tr>';
+        + (j.adjust ? '<div class="adjtag">決算整理</div>' : '') + (j.src === 'manual' ? '<div class="muted">手入力</div>' : '') + (j.src === 'dep' ? '<div class="muted">固定資産台帳から自動</div>' : '') + '</td><td><button type="button" class="small" data-jid="' + j.id + '">見る・直す</button></td></tr>';
     }).join('') + '</tbody></table>';
 }
 function setupJournalTab() {
@@ -1009,6 +1010,7 @@ function setupJournalTab() {
     if (!b || !$('busy').hidden) return;
     const j = journalById(b.dataset.jid);
     if (!j) return;
+    if (j.src === 'dep') { faState.msg = '<span class="ok">減価償却の仕訳は台帳から作っています。直すときは、ここで資産を直してください（仕訳も作り直します）。</span>'; showTab('assets'); renderAssets(); return; }
     const r = (j.stmts || []).length ? rowById(j.stmts[0]) : null;
     openJournal({ stmt: r, journal: j });
   });
