@@ -421,3 +421,8 @@ table.fa tr.total td { font-weight: 600; border-top: 2px solid var(--line); }
 table.fa td.name { min-width: 220px; }
 table.fa td.nw, table.fa td.num, table.fa th { white-space: nowrap; }
 table.fa button { white-space: nowrap; }
+/* オリコの確定前の貼り付け（v0.12.0） */
+.paste-box { display: grid; gap: 8px; max-width: 760px; }
+.paste-box p { margin: 0; font-size: 13px; }
+.paste-box textarea { font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); resize: vertical; }
+.paste-box button { justify-self: start; }

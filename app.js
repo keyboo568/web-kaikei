@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.11.2';
+const VERSION = '0.12.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -290,14 +290,21 @@ function renderStatus() {
 
 // 新しい明細を会計年度ごとのファイルに足し、原本を「明細に直し終わった」と記録する
 // add = { 年度: [行...] }, done = { 原本のパス: 入った件数 }
-async function saveRows(add, done, now) {
-  for (const fy of Object.keys(add).sort()) {
+// upd = { 明細のid: 書き換える項目 }（確定前の明細を確定後のCSVで「確定済み」にするとき。v0.12.0）
+async function saveRows(add, done, now, upd) {
+  upd = upd || {};
+  const fys = new Set(Object.keys(add));
+  for (const [fy, s] of Object.entries(stmts)) if ((s.data.rows || []).some((r) => upd[r.id])) fys.add(fy);
+  for (const fy of [...fys].sort()) {
     const cur = stmts[fy] || { data: { fiscalYear: Number(fy), rows: [] }, sha: null };
-    const data = { fiscalYear: Number(fy), rows: cur.data.rows.concat(add[fy]) };
+    let nu = 0;
+    const rows = cur.data.rows.map((r) => (upd[r.id] ? (nu++, { ...r, ...upd[r.id] }) : r));
+    const data = { fiscalYear: Number(fy), rows: rows.concat(add[fy] || []) };
     data.rows.sort((a, b) => (a.account === b.account ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : (a.account < b.account ? -1 : 1)));
     busyOn('明細を保存しています（' + fy + '年10月期）…');
+    const na = (add[fy] || []).length;
     await putFile(STATEMENT_DIR + '/' + fy + '.json', new TextEncoder().encode(JSON.stringify(data, null, 1)),
-      '明細を取り込み: ' + add[fy].length + '件', cur.sha);
+      '明細を取り込み: ' + na + '件' + (nu ? '・確定済みにした ' + nu + '件' : ''), cur.sha);
   }
   const paths = Object.keys(done).filter((p) => p);
   if (!paths.length) return;
@@ -305,6 +312,41 @@ async function saveRows(add, done, now) {
   for (const p of paths) files[p] = { rows: done[p], at: now };
   await putFile(SOURCES_PATH, new TextEncoder().encode(JSON.stringify({ files }, null, 1)),
     '原本を明細に直した記録: ' + paths.length + '本', sources.sha);
+}
+
+// ---------- カードの確定前・確定後の照合（v0.12.0・設計書 決定22） ----------
+// res：F.readFile の結果　accRows：同じ口座の取り込み済みの明細　used：この回でもう組にした確定前の明細のid（二重に組にしない）
+// 結果：fresh 新しく入る／dup 重複で飛ばす／before 記帳開始より前
+//       match 確定前と一致（確定済みにする）／diff 確定前と金額だけ違う／missing 確定前にあったのに確定後に無い（知らせるだけ）
+function classifyImport(res, accRows, used) {
+  used = used || new Set();
+  const before = res.rows.filter((r) => r.date < F.START_DATE);
+  const rows = res.rows.filter((r) => r.date >= F.START_DATE);
+  const empty = { match: [], diff: [], missing: [] };
+  if (res.format.pre) {
+    // 確定前の貼り付け：確定前・確定後とも、取り込み済みと同じ利用は飛ばす（同じ画面を何度貼ってもよい）
+    const m = F.matchRows(rows, accRows);
+    return { fresh: m.rest, dup: m.same.concat(m.diff).map(([n]) => n), before, ...empty };
+  }
+  const cls = F.classify(rows, accRows.filter((r) => r.confirmed !== false), res.format.dedupe);
+  const pre = accRows.filter((r) => r.confirmed === false && !used.has(r.id));
+  if (!pre.length) return { ...cls, before, ...empty };
+  const m = F.matchRows(cls.fresh, pre);
+  for (const [, o] of m.same.concat(m.diff)) used.add(o.id);
+  const last = rows.reduce((x, r) => (r.date > x ? r.date : x), '');
+  return { fresh: m.rest, dup: cls.dup, before, match: m.same, diff: m.diff, missing: m.left.filter((o) => o.date <= last) };
+}
+// 確定前の明細を、確定後のCSVの行で「確定済み」にする書き換え。仕訳がまだなら確定後の利用先・金額にそろえる。
+// 仕訳済みなら明細の金額は変えず、確定後の金額だけ残す（仕訳は勝手に直さない）
+function confirmPatch(n, o, src, now) {
+  const p = { confirmed: true, confirmedAt: now, confirmSource: src };
+  if (n.payDate) p.payDate = n.payDate;
+  if (n.billed != null) p.billed = n.billed;
+  if (!o.journalized) {
+    p.desc = n.desc;
+    if (n.amount !== o.amount) { p.preAmount = o.amount; p.amount = n.amount; }
+  } else if (n.amount !== o.amount) p.confirmedAmount = n.amount;
+  return p;
 }
 
 // 置き場に原本はあるのに、まだ明細に直していないCSVを、開いたときに自動で明細にする
@@ -316,7 +358,8 @@ async function catchUpRaw() {
     .sort((a, b) => (a.path < b.path ? -1 : 1));
   if (!raws.length) return null;
   const known = allRows();
-  const add = {}, doneNow = {}, failed = [];
+  const add = {}, doneNow = {}, failed = [], upd = {}, used = new Set();
+  const nowIso = new Date().toISOString();
   let n = 0;
   for (let i = 0; i < raws.length; i++) {
     const t = raws[i];
@@ -327,18 +370,19 @@ async function catchUpRaw() {
     // 最終取込日は、原本を受け取った日（imports/<日付>/）にする
     const day = (/^[^/]+\/(\d{4}-\d{2}-\d{2})\//.exec(t.path) || [])[1] || today();
     const acc = res.account.id;
-    const cls = F.classify(res.rows, known.filter((r) => r.account === acc), res.format.dedupe);
+    const cls = classifyImport(res, known.filter((r) => r.account === acc), used);
     for (const r of cls.fresh) {
-      const row = { id: crypto.randomUUID(), ...r, source: t.path, importedAt: day + 'T00:00:00.000Z', journalized: false, confirmed: true };
+      const row = { id: crypto.randomUUID(), ...r, source: t.path, importedAt: day + 'T00:00:00.000Z', journalized: false, confirmed: !res.format.pre };
       known.push(row);
       const fy = String(F.fiscalYear(r.date));
       (add[fy] = add[fy] || []).push(row);
     }
+    for (const [nr, o] of cls.match.concat(cls.diff)) upd[o.id] = confirmPatch(nr, o, t.path, nowIso);
     doneNow[t.path] = cls.fresh.length;
     n += cls.fresh.length;
   }
   if (Object.keys(doneNow).length) {
-    await saveRows(add, doneNow, new Date().toISOString());
+    await saveRows(add, doneNow, nowIso, upd);
     await loadAll();
   }
   return { files: Object.keys(doneNow).length, rows: n, failed };
@@ -370,6 +414,7 @@ async function handleFiles(fileList) {
     await loadAll();
     const items = [];
     const existing = allRows();
+    const used = new Set();
     const knownRaw = new Set(tree.filter((t) => t.path.startsWith(IMPORT_DIR + '/')).map((t) => t.sha));
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
@@ -385,8 +430,8 @@ async function handleFiles(fileList) {
       // 同じ口座の、取り込み済み＋この回で先に読んだファイルの新しい行と比べる
       const acc = it.res.account.id;
       const before = existing.filter((r) => r.account === acc)
-        .concat(items.filter((x) => x !== it && x.cls && x.res.account.id === acc).flatMap((x) => x.cls.fresh));
-      it.cls = F.classify(it.res.rows, before, it.res.format.dedupe);
+        .concat(items.filter((x) => x !== it && x.cls && x.res.account.id === acc).flatMap((x) => x.cls.fresh));   // この回で先に読んだ分（まだidが無いので、照合の相手にはしない）
+      it.cls = classifyImport(it.res, before, used);
     }
     pending = items;
     renderPreview();
@@ -410,9 +455,17 @@ function rowTable(list, acc) {
     + '</tbody></table>';
 }
 
+// 確定前と金額が違う明細（[確定後の行, 確定前の明細]）
+function diffTable(pairs) {
+  return '<table class="rows"><thead><tr><th>日付</th><th>利用先</th><th class="num">確定前</th><th class="num">確定後</th><th class="num">差</th><th></th></tr></thead><tbody>'
+    + pairs.map(([n, o]) => '<tr><td>' + md(n.date) + '</td><td class="name">' + esc(n.desc) + '</td><td class="num">' + yen(o.amount) + '</td><td class="num">' + yen(n.amount) + '</td>'
+      + '<td class="num ng">' + yen(n.amount - o.amount) + '</td><td>' + (o.journalized ? '<span class="ng">仕訳済み：仕訳は直しません。必要なら「仕訳」タブで直してください</span>' : '<span class="muted">確定後の金額にそろえます</span>') + '</td></tr>').join('')
+    + '</tbody></table>';
+}
+
 function renderPreview() {
   const items = pending || [];
-  let totalNew = 0;
+  let totalNew = 0, totalMatch = 0;
   const blocks = items.map((it) => {
     const head = '<div class="file-head"><b>' + esc(it.file.name) + '</b></div>';
     if (it.error) return '<div class="file skip">' + head + '<p>' + esc(it.error) + '</p></div>';
@@ -425,21 +478,32 @@ function renderPreview() {
       info += '<br>' + ymd(r.payDate) + ' 払いの請求　合計 ' + yen(r.total) + '円 '
         + (okSum ? '<span class="ok">（明細の合計と一致）</span>' : '<span class="ng">（明細の合計 ' + yen(r.sumBilled) + '円と合いません）</span>');
     }
+    if (r.format.pre) info += '<br><span class="tag">確定前</span> まだ請求が確定していない明細として入れます。確定後のCSVを取り込んだとき、1件ずつ照合します';
+    totalMatch += c.match.length + c.diff.length;
     const parts = [
       '<span class="ok">新しく入る ' + c.fresh.length + '件</span>',
-      '<span class="skip">重複として飛ばす ' + c.dup.length + '件</span>',
+      '<span class="skip">' + (r.format.pre ? '取り込み済みなので飛ばす ' : '重複として飛ばす ') + c.dup.length + '件</span>',
     ];
+    if (c.match.length) parts.push('<span class="ok">確定前と一致（確定済みにする） ' + c.match.length + '件</span>');
+    if (c.diff.length) parts.push('<span class="ng">確定前と金額が違う ' + c.diff.length + '件</span>');
+    if (c.missing.length) parts.push('<span class="ng">確定前にあったのに、このCSVに無い ' + c.missing.length + '件</span>');
     if (c.before.length) parts.push('<span class="muted">記帳開始（' + ymd(F.START_DATE) + '）より前なので飛ばす ' + c.before.length + '件</span>');
     return '<div class="file">' + head + '<p>' + info + '</p><p>' + parts.join('　') + '</p>'
+      + (c.diff.length ? '<details open><summary>確定前と金額が違う明細</summary>' + diffTable(c.diff) + '</details>' : '')
+      + (c.missing.length ? '<details open><summary>確定前にあったのに、このCSVに無い明細（取り消し・翌月回しかもしれません。明細はそのまま残します）</summary>' + rowTable(c.missing, acc) + '</details>' : '')
       + (c.fresh.length ? '<details open><summary>新しく入る明細</summary>' + rowTable(c.fresh, acc) + '</details>' : '')
-      + (c.dup.length ? '<details><summary>重複として飛ばす明細</summary>' + rowTable(c.dup, acc) + '</details>' : '')
+      + (c.match.length ? '<details><summary>確定前と一致した明細</summary>' + rowTable(c.match.map(([n]) => n), acc) + '</details>' : '')
+      + (c.dup.length ? '<details><summary>' + (r.format.pre ? '取り込み済みなので飛ばす明細' : '重複として飛ばす明細') + '</summary>' + rowTable(c.dup, acc) + '</details>' : '')
       + (c.before.length ? '<details><summary>記帳開始より前の明細</summary>' + rowTable(c.before, acc) + '</details>' : '')
       + '</div>';
   }).join('');
   const canImport = items.some((it) => it.cls);
+  const label = totalNew || totalMatch
+    ? [totalNew ? totalNew + '件を取り込む' : '', totalMatch ? totalMatch + '件を確定済みにする' : ''].filter(Boolean).join('・')
+    : '原本だけ保存する';
   $('preview').innerHTML = '<h2>取り込む前の確認</h2>' + blocks
     + '<div class="actions">'
-    + (canImport ? '<button id="do-import" class="primary">' + (totalNew ? totalNew + '件を取り込む' : '原本だけ保存する') + '</button>' : '')
+    + (canImport ? '<button id="do-import" class="primary">' + label + '</button>' : '')
     + '<button id="cancel-import">やめる</button></div>';
   if (canImport) $('do-import').addEventListener('click', doImport);
   $('cancel-import').addEventListener('click', () => { pending = null; $('preview').innerHTML = ''; });
@@ -463,20 +527,22 @@ async function doImport() {
     }
     // 2) 新しい明細を会計年度ごとのファイルに足す
     busyOn('明細を保存しています…');
-    const add = {}, done = {};
+    const add = {}, done = {}, upd = {};
     for (const it of items) {
       done[it.rawPath] = it.cls.fresh.length;
       for (const r of it.cls.fresh) {
         const fy = String(F.fiscalYear(r.date));
         (add[fy] = add[fy] || []).push({
-          id: crypto.randomUUID(), ...r, source: it.rawPath, importedAt: now, journalized: false, confirmed: true,
+          id: crypto.randomUUID(), ...r, source: it.rawPath, importedAt: now, journalized: false, confirmed: !it.res.format.pre,
         });
       }
+      for (const [r, o] of it.cls.match.concat(it.cls.diff)) upd[o.id] = confirmPatch(r, o, it.rawPath, now);
     }
-    await saveRows(add, done, now);
-    const n = Object.values(add).reduce((s, a) => s + a.length, 0);
+    await saveRows(add, done, now, upd);
+    const n = Object.values(add).reduce((s, a) => s + a.length, 0), nu = Object.keys(upd).length;
     pending = null;
-    $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。</p>';
+    if ($('paste-text')) $('paste-text').value = '';
+    $('preview').innerHTML = '<p class="ok done">' + n + '件を取り込みました。' + (nu ? '確定前の明細 ' + nu + '件を確定済みにしました。' : '') + '</p>';
     busyOn('一覧を更新しています…');
     await loadAll();
     renderAll();
@@ -548,7 +614,8 @@ function renderList() {
       const f = flow(r);
       const sub = [r.kind, r.partner, r.memo].filter(Boolean).map((x) => '<div class="muted">' + esc(x) + '</div>').join('');
       const accName = esc(acc ? acc.name : r.account) + (r.card ? '<div class="muted">…' + esc(r.card) + '</div>' : '')
-        + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '');
+        + (r.payDate ? '<div class="muted">' + ymd(r.payDate) + ' 払い</div>' : '')
+        + (r.confirmed === false ? '<div><span class="tag">確定前</span></div>' : '');
       return '<tr' + (r.ignored ? ' class="ignored"' : ' class="tap"') + ' data-id="' + r.id + '">' + pickCell(r) + '<td>' + ymd(r.date) + '</td><td>' + accName + '</td><td class="name">' + esc(r.desc) + sub + '</td>'
         + '<td class="num ok">' + yen(f.inn) + '</td><td class="num">' + yen(f.out) + '</td>'
         + '<td class="num muted">' + yen(r.balance) + '</td>'
@@ -605,6 +672,14 @@ function setupDrop() {
   window.addEventListener('drop', () => { depth = 0; dz.classList.remove('over'); });
   $('pick').addEventListener('click', () => $('file-input').click());
   $('file-input').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+  // オリコの確定前：画面の文字を貼り付けて読む（原本は .txt で残す。v0.12.0）
+  $('paste-read').addEventListener('click', () => {
+    const text = $('paste-text').value.trim();
+    if (!text) { showError('貼り付ける欄が空です。オリコの「ご利用明細」の画面の文字を貼り付けてください。'); return; }
+    const t = new Date();
+    const stamp = today().replace(/-/g, '') + '_' + String(t.getHours()).padStart(2, '0') + String(t.getMinutes()).padStart(2, '0');
+    handleFiles([new File([text + '\n'], 'オリコ_確定前_' + stamp + '.txt', { type: 'text/plain' })]);
+  });
 }
 
 // ---------- 起動 ----------

@@ -163,13 +163,76 @@
     },
   ];
 
+  // ---------- オリコの確定前（Webの「ご利用明細」の画面を貼り付けた文字。v0.12.0・決定22） ----------
+  // 1件は「* 2026年11月5日1回ＮＩＮＴＥＮＤＯ　ＳＴＯＲＥ7,980円」の1行。
+  // 海外の利用は2〜3行：「* 日付1回利用先」「UNITED STATES　18」「換算ﾚｰﾄ/166.1112円2,990円」（最後の「〜円」が利用金額）
+  const PASTE_ORICO = { id: 'orico_pre', label: 'オリコの形（確定前・画面の貼り付け）', dedupe: 'fuzzy', pre: true };
+  const isOricoPaste = (text) => /ご利用先など/.test(text) && /^\s*\*\s*\d{4}年\d{1,2}月\d{1,2}日/m.test(text);
+  function readOricoPaste(text) {
+    const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const out = [];
+    let cur = null;
+    const amt = /(-?[0-9][0-9,]*)円$/;
+    const finish = () => {
+      if (!cur) return;
+      if (cur.amount == null && cur.extra.length) {
+        const last = cur.extra[cur.extra.length - 1], m = amt.exec(last);
+        if (m) { cur.amount = num(m[1]); cur.extra[cur.extra.length - 1] = last.slice(0, m.index); }
+      }
+      const memo = cur.extra.map((s) => s.replace(/[\s　]+/g, ' ').trim()).filter(Boolean).join(' ');
+      out.push({ last4: ACCOUNTS.find((a) => a.id === 'orico').last4[0], date: cur.date, amount: cur.amount, desc: cur.desc, ...(memo ? { memo } : {}) });
+      cur = null;
+    };
+    for (const line of lines) {
+      const m = /^\*\s*(\d{4}年\d{1,2}月\d{1,2}日)\s*(\d+回|リボ|ボーナス\S*?)?\s*(.*)$/.exec(line);
+      if (m) {
+        finish();
+        let rest = m[3], amount = null;
+        const a = amt.exec(rest);
+        if (a) { amount = num(a[1]); rest = rest.slice(0, a.index); }
+        cur = { date: date(m[1]), desc: clean(rest), amount, extra: [] };
+      } else if (cur && /^\*/.test(line)) finish();   // 「* オリコ」など、明細でない行
+      else if (cur) cur.extra.push(line);
+    }
+    finish();
+    return { rows: out };
+  }
+
+  // 確定前と確定後で、同じ利用か（利用先の書き方が少し違う：海外の利用は確定後に国名・換算レートが続く、返金は確定前に【減額】が付く）
+  const normDesc = (s) => String(s || '').normalize('NFKC').replace(/【減額】/g, '').replace(/[\s　]+/g, '');
+  function sameDesc(a, b) {
+    const x = normDesc(a), y = normDesc(b);
+    if (x === y) return true;
+    return Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x));
+  }
+  // 新しい行（news）と、取り込み済みの行（olds）を1件ずつ組にする（同じ口座の中で使う）
+  //   same：日付・金額・利用先が同じ　diff：日付・利用先が同じで金額だけ違う　rest：組にならなかった新しい行　left：組にならなかった取り込み済みの行
+  function matchRows(news, olds) {
+    const used = new Set(), same = [], diff = [], rest = [];
+    const pick = (n, ok) => olds.find((o) => !used.has(o) && o.date === n.date && sameDesc(o.desc, n.desc) && ok(o));
+    const left1 = [];
+    for (const n of news) {
+      const o = pick(n, (x) => x.amount === n.amount);
+      if (o) { used.add(o); same.push([n, o]); } else left1.push(n);
+    }
+    for (const n of left1) {
+      const o = pick(n, (x) => x.amount !== n.amount);
+      if (o) { used.add(o); diff.push([n, o]); } else rest.push(n);
+    }
+    return { same, diff, rest, left: olds.filter((o) => !used.has(o)) };
+  }
+
   // 1ファイルを読む。結果：{ format, account, rows, payDate, total, sumBilled, error }
   function readFile(buf) {
     const { text, enc } = decode(buf);
+    if (isOricoPaste(text)) return finishRead(enc, PASTE_ORICO, readOricoPaste(text));
     const rows = parseCSV(text);
     const f = FORMATS.find((x) => x.detect(rows));
     if (!f) return { enc, error: '形が分からないCSVです（まだ登録されていない銀行・カードの形）' };
-    const res = f.read(rows);
+    return finishRead(enc, f, f.read(rows));
+  }
+  function finishRead(enc, f, res) {
+    if (!res.rows.length) return { enc, format: f, error: '明細が1件も読み取れませんでした' };
     const bad = res.rows.filter((r) => !r.date || r.amount == null);
     if (bad.length) return { enc, format: f, error: '日付か金額を読めない行が ' + bad.length + ' 行あります' };
     const lasts = [...new Set(res.rows.map((r) => r.last4))];
@@ -219,7 +282,7 @@
     return { fresh, dup, before };
   }
 
-  const api = { START_DATE, ACCOUNTS, accountById, decode, parseCSV, num, date, readFile, fiscalYear, dupKey, classify };
+  const api = { START_DATE, ACCOUNTS, accountById, decode, parseCSV, num, date, readFile, fiscalYear, dupKey, classify, sameDesc, matchRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Formats = api;
 })(typeof self !== 'undefined' ? self : this);

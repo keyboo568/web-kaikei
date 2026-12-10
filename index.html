@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>WEB会計</title>
-<link rel="stylesheet" href="style.css?v=0.11.2">
+<link rel="stylesheet" href="style.css?v=0.12.0">
 </head>
 <body>
 <header>
@@ -49,6 +49,13 @@
       <p class="muted">複数ファイルをまとめて落としてもOK。取り込む前に中身を確認できます</p>
       <button id="pick" type="button">ファイルを選ぶ</button>
       <input id="file-input" type="file" accept=".csv,.txt,.tsv,text/csv" multiple hidden>
+    </div>
+
+    <h2>オリコの確定前の明細（貼り付け）</h2>
+    <div class="paste-box">
+      <p class="muted">オリコのWebサイトの「ご利用明細」で、まだ確定していない分の表を「ご利用日」の見出しから最後の行まで選んでコピーし、ここに貼り付けてください。何度貼っても、取り込み済みの分は飛ばします。確定後のCSVを取り込むと、1件ずつ照合して「確定済み」にします。</p>
+      <textarea id="paste-text" rows="6" placeholder="ご利用日&#10;支払回数&#10;ご利用先など&#10;ご利用金額&#10;* 2026年12月4日1回…"></textarea>
+      <button id="paste-read" type="button">読み取る</button>
     </div>
 
     <div id="preview"></div>
@@ -215,14 +222,14 @@
 <!-- PDF（印刷）用。印刷のときだけこれを出す -->
 <div id="print"></div>
 
-<script src="formats.js?v=0.11.2"></script>
-<script src="master.js?v=0.11.2"></script>
-<script src="journal.js?v=0.11.2"></script>
-<script src="reports.js?v=0.11.2"></script>
-<script src="ledger.js?v=0.11.2"></script>
-<script src="bankcheck.js?v=0.11.2"></script>
-<script src="analysis.js?v=0.11.2"></script>
-<script src="assets.js?v=0.11.2"></script>
-<script src="app.js?v=0.11.2"></script>
+<script src="formats.js?v=0.12.0"></script>
+<script src="master.js?v=0.12.0"></script>
+<script src="journal.js?v=0.12.0"></script>
+<script src="reports.js?v=0.12.0"></script>
+<script src="ledger.js?v=0.12.0"></script>
+<script src="bankcheck.js?v=0.12.0"></script>
+<script src="analysis.js?v=0.12.0"></script>
+<script src="assets.js?v=0.12.0"></script>
+<script src="app.js?v=0.12.0"></script>
 </body>
 </html>
