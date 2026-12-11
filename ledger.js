@@ -15,7 +15,7 @@ const periodText = (fy) => (fy - 1) + '/11/01〜' + fy + '/10/31';
 // ---------- 元帳の中身 ----------
 // 取引No：その年度の仕訳を、入れた順（at）に1から数える
 function yearJournals(fy) {
-  const list = ((journals[fy] && journals[fy].data.journals) || []).slice();
+  const list = journalsOfFy(fy).slice();   // v0.13.0：仕訳は月ごとのファイル
   const byAt = list.slice().sort((a, b) => ((a.at || '') + a.id < (b.at || '') + b.id ? -1 : 1));
   const no = new Map(byAt.map((j, i) => [j.id, i + 1]));
   // 並び：ふつうの仕訳は日付順、決算整理仕訳は最後

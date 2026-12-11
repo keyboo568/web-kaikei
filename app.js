@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.10';
+const VERSION = '0.13.0';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -186,9 +186,13 @@ async function gitBlobSha(buf) {
   return Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// ---------- 取り込んだ明細（statements/<会計年度>.json） ----------
-// stmts[年度] = { data: { fiscalYear, rows: [...] }, sha }
+// ---------- 取り込んだ明細（statements/<年-月>.json。v0.13.0 で1か月1ファイルに分けた） ----------
+// stmts['2026-11'] = { data: { month, rows: [...] }, sha }（明細の日付の月で分ける）
 let stmts = {};
+const monthKey = (d) => String(d).slice(0, 7);
+// 前の形（1年1ファイル：statements/2027.json・journals/2027.json）が残っていたら、読むときに月ごとに分けておき、
+// 開いたときに月ごとのファイルへ移し替える（元のファイルは archive/ に写して残す）
+let legacyFiles = [];   // [{ path, sha, text, kind: 'statements'|'journals', count }]
 let tree = [];
 // 明細に直し終わった原本CSVの記録（statements/sources.json）: { files: { 原本のパス: { rows: 入った件数, at: 日時 } } }
 const SOURCES_PATH = STATEMENT_DIR + '/sources.json';
@@ -196,8 +200,9 @@ let sources = { data: { files: {} }, sha: null };
 // ファイルは同時に読む（1ファイル約0.6秒かかるため。v0.7.2）。過去の数字（past・opening）は「試算表・推移」を開いたときに読む
 async function loadAll() {
   tree = await listTree();
+  legacyFiles = [];
   const src = tree.find((t) => t.path === SOURCES_PATH);
-  const stFiles = tree.map((t) => [t, new RegExp('^' + STATEMENT_DIR + '/(\\d{4})\\.json$').exec(t.path)]).filter(([, m]) => m);
+  const stFiles = tree.map((t) => [t, new RegExp('^' + STATEMENT_DIR + '/(\\d{4}(?:-\\d{2})?)\\.json$').exec(t.path)]).filter(([, m]) => m);
   const [srcText, stTexts] = await Promise.all([
     src ? readBlobText(src.sha) : null,
     Promise.all(stFiles.map(([t]) => readBlobText(t.sha))),
@@ -208,7 +213,37 @@ async function loadAll() {
   ]);
   sources = src ? { data: JSON.parse(srcText), sha: src.sha } : { data: { files: {} }, sha: null };
   stmts = {};
-  stFiles.forEach(([t, m], i) => { stmts[m[1]] = { data: JSON.parse(stTexts[i]), sha: t.sha }; });
+  stFiles.forEach(([t, m], i) => {
+    const data = JSON.parse(stTexts[i]);
+    if (m[1].length === 7) { stmts[m[1]] = { data, sha: t.sha }; return; }
+    // 前の形（1年1ファイル）：月ごとに分けて持つ
+    legacyFiles.push({ path: t.path, sha: t.sha, text: stTexts[i], kind: 'statements', count: (data.rows || []).length });
+    for (const r of data.rows || []) {
+      const mk = monthKey(r.date);
+      if (!stmts[mk]) stmts[mk] = { data: { month: mk, rows: [] }, sha: null };
+      stmts[mk].data.rows.push(r);
+    }
+  });
+}
+// 前の形のファイルを、月ごとのファイルへ移し替える（1回のコミット。件数が合わなければ止める。v0.13.0）
+async function migrateMonthly() {
+  if (!legacyFiles.length) return false;
+  const want = { statements: 0, journals: 0 };
+  for (const f of legacyFiles) want[f.kind] += f.count;
+  const haveS = allRows().length, haveJ = allJournals().length;
+  if (haveS !== want.statements || haveJ !== want.journals) {
+    throw new Error('月ごとのファイルへの移し替えを止めました（件数が合いません：明細 ' + haveS + '/' + want.statements + '、仕訳 ' + haveJ + '/' + want.journals + '）');
+  }
+  const files = [];
+  for (const [mk, s] of Object.entries(stmts)) if (!s.sha) files.push({ path: STATEMENT_DIR + '/' + mk + '.json', text: jsonText({ month: mk, rows: s.data.rows }), base: null });
+  for (const [mk, j] of Object.entries(journals)) if (!j.sha) { sortJournals(j.data.journals); files.push({ path: JOURNAL_DIR + '/' + mk + '.json', text: jsonText({ month: mk, journals: j.data.journals }), base: null }); }
+  for (const f of legacyFiles) {
+    files.push({ path: 'archive/' + f.path, text: f.text, base: null });   // 元のファイルはそのまま写して残す
+    files.push({ path: f.path, remove: true, base: f.sha });
+  }
+  busyOn('明細と仕訳を月ごとのファイルに分けています…');
+  await commitFiles(files, '明細と仕訳を月ごとのファイルに分けた（明細 ' + haveS + '件・仕訳 ' + haveJ + '本。元のファイルは archive/ に残す）');
+  return true;
 }
 function allRows() {
   return Object.values(stmts).flatMap((s) => s.data.rows || []);
@@ -337,25 +372,29 @@ function renderStatus() {
 // upd = { 明細のid: 書き換える項目 }（確定前の明細を確定後のCSVで「確定済み」にするとき。v0.12.0）
 async function saveRows(add, done, now, upd) {
   upd = upd || {};
-  const fys = new Set(Object.keys(add));
-  for (const [fy, s] of Object.entries(stmts)) if ((s.data.rows || []).some((r) => upd[r.id])) fys.add(fy);
-  for (const fy of [...fys].sort()) {
-    const cur = stmts[fy] || { data: { fiscalYear: Number(fy), rows: [] }, sha: null };
-    let nu = 0;
-    const rows = cur.data.rows.map((r) => (upd[r.id] ? (nu++, { ...r, ...upd[r.id] }) : r));
-    const data = { fiscalYear: Number(fy), rows: rows.concat(add[fy] || []) };
-    data.rows.sort((a, b) => (a.account === b.account ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : (a.account < b.account ? -1 : 1)));
-    busyOn('明細を保存しています（' + fy + '年10月期）…');
-    const na = (add[fy] || []).length;
-    await putFile(STATEMENT_DIR + '/' + fy + '.json', new TextEncoder().encode(JSON.stringify(data, null, 1)),
-      '明細を取り込み: ' + na + '件' + (nu ? '・確定済みにした ' + nu + '件' : ''), cur.sha);
+  // 足す明細を月ごとに分け直す（呼ぶ側は年度ごとに渡してくる。v0.13.0 で保存は1か月1ファイル・1回のコミット）
+  const byMonth = {};
+  for (const r of Object.values(add).flat()) (byMonth[monthKey(r.date)] = byMonth[monthKey(r.date)] || []).push(r);
+  const mks = new Set(Object.keys(byMonth));
+  for (const [mk, s] of Object.entries(stmts)) if ((s.data.rows || []).some((r) => upd[r.id])) mks.add(mk);
+  const files = [];
+  let na = 0, nu = 0;
+  for (const mk of [...mks].sort()) {
+    const cur = stmts[mk] || { data: { month: mk, rows: [] }, sha: null };
+    const rows = cur.data.rows.map((r) => (upd[r.id] ? (nu++, { ...r, ...upd[r.id] }) : r)).concat(byMonth[mk] || []);
+    na += (byMonth[mk] || []).length;
+    rows.sort((a, b) => (a.account === b.account ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : (a.account < b.account ? -1 : 1)));
+    files.push({ path: STATEMENT_DIR + '/' + mk + '.json', text: jsonText({ month: mk, rows }), base: cur.sha });
   }
   const paths = Object.keys(done).filter((p) => p);
-  if (!paths.length) return;
-  const files = Object.assign({}, sources.data.files);
-  for (const p of paths) files[p] = { rows: done[p], at: now };
-  await putFile(SOURCES_PATH, new TextEncoder().encode(JSON.stringify({ files }, null, 1)),
-    '原本を明細に直した記録: ' + paths.length + '本', sources.sha);
+  if (paths.length) {
+    const sf = Object.assign({}, sources.data.files);
+    for (const p of paths) sf[p] = { rows: done[p], at: now };
+    files.push({ path: SOURCES_PATH, text: jsonText({ files: sf }), base: sources.sha });
+  }
+  if (!files.length) return;
+  busyOn('明細を保存しています…');
+  await commitFiles(files, '明細を取り込み: ' + na + '件' + (nu ? '・確定済みにした ' + nu + '件' : '') + (paths.length ? '（原本 ' + paths.length + '本）' : ''));
 }
 
 // ---------- カードの確定前・確定後の照合（v0.12.0・設計書 決定22） ----------
@@ -794,6 +833,7 @@ async function enterMain() {
     busyOn('読み込んでいます…');
     await checkRepo();
     await loadAll();
+    if (await migrateMonthly()) await loadAll();   // 前の形（1年1ファイル）なら月ごとに分ける（v0.13.0）
     const caught = await catchUpRaw();
     renderAll();
     if (caught) { showTab('import'); $('preview').innerHTML = catchUpMessage(caught); }

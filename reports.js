@@ -63,7 +63,7 @@ function monthsOf(fy) {
   return out;
 }
 function reportYears() {
-  const ys = new Set([...Object.keys(pastF), ...Object.keys(openingF), ...Object.keys(journals)].map(Number));
+  const ys = new Set([...Object.keys(pastF), ...Object.keys(openingF)].map(Number).concat(allJournals().map((j) => F.fiscalYear(j.date))));   // v0.13.0
   return [...ys].sort((a, b) => a - b);
 }
 function yearData(fy) {
@@ -90,7 +90,7 @@ function yearData(fy) {
       if (re) add(re, '', prev.net.reduce((s, x) => s + x, 0));
     }
     const pl = new Map(), mv = new Map(), dc = new Map();   // dc：借方・貸方の合計（v0.8.1）
-    for (const j of (journals[fy] && journals[fy].data.journals) || []) {
+    for (const j of journalsOfFy(fy)) {
       const c = j.adjust ? 12 : months.indexOf(j.date.slice(0, 7));
       if (c < 0) continue;
       for (const l of j.lines) {

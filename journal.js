@@ -14,7 +14,7 @@ const BIZ = ['第1種', '第2種', '第3種', '第4種', '第5種', '第6種'];
 const MATCH_LABEL = { contains: '含む', exact: '完全に同じ', prefix: 'で始まる' };
 const AMT_LABEL = { fixed: '固定額', rest: '残り全部', input: '毎回入れる' };
 
-// journals[年度] = { data: { fiscalYear, journals: [...] }, sha }
+// journals['2026-11'] = { data: { month, journals: [...] }, sha }（仕訳の日付の月で分ける。v0.13.0）
 let journals = {};
 let rulesF = { data: { rules: [] }, sha: null };
 // 銀行・カード → お金が出入りする科目（普通預金／京都銀行 など）: links[口座id] = { account, sub }
@@ -24,7 +24,7 @@ let linksF = { data: { links: {} }, sha: null };
 let tplF = { data: { templates: [] }, sha: null };
 
 async function loadJournalData(treeList) {
-  const jf = treeList.map((t) => [t, new RegExp('^' + JOURNAL_DIR + '/(\\d{4})\\.json$').exec(t.path)]).filter(([, m]) => m);
+  const jf = treeList.map((t) => [t, new RegExp('^' + JOURNAL_DIR + '/(\\d{4}(?:-\\d{2})?)\\.json$').exec(t.path)]).filter(([, m]) => m);
   const r = treeList.find((t) => t.path === RULES_PATH);
   const l = treeList.find((t) => t.path === LINKS_PATH);
   const tp = treeList.find((t) => t.path === TEMPLATES_PATH);
@@ -35,12 +35,23 @@ async function loadJournalData(treeList) {
     tp ? readBlobText(tp.sha) : null,
   ]);
   journals = {};
-  jf.forEach(([t, m], i) => { journals[m[1]] = { data: JSON.parse(jTexts[i]), sha: t.sha }; });
+  jf.forEach(([t, m], i) => {
+    const data = JSON.parse(jTexts[i]);
+    if (m[1].length === 7) { journals[m[1]] = { data, sha: t.sha }; return; }
+    // 前の形（1年1ファイル）：月ごとに分けて持つ（v0.13.0。開いたときに移し替える）
+    legacyFiles.push({ path: t.path, sha: t.sha, text: jTexts[i], kind: 'journals', count: (data.journals || []).length });
+    for (const j of data.journals || []) {
+      const mk = monthKey(j.date);
+      if (!journals[mk]) journals[mk] = { data: { month: mk, journals: [] }, sha: null };
+      journals[mk].data.journals.push(j);
+    }
+  });
   rulesF = r ? { data: JSON.parse(rText), sha: r.sha } : { data: { rules: [] }, sha: null };
   linksF = l ? { data: JSON.parse(lText), sha: l.sha } : { data: { links: {} }, sha: null };
   tplF = tp ? { data: JSON.parse(tText), sha: tp.sha } : { data: { templates: [] }, sha: null };
 }
 const allJournals = () => Object.values(journals).flatMap((j) => j.data.journals || []);
+const journalsOfFy = (fy) => allJournals().filter((j) => F.fiscalYear(j.date) === Number(fy));   // その年度の仕訳（v0.13.0）
 const journalById = (id) => allJournals().find((j) => j.id === id);
 const rowById = (id) => allRows().find((r) => r.id === id);
 
@@ -250,6 +261,11 @@ async function commitFiles(files, message) {
   const entries = [];
   const out = {};
   for (const f of files) {
+    if (f.remove) {   // ファイルを消す（月ごとへの移し替えで、前の形のファイルを消すとき。v0.13.0）
+      if ((now.get(f.path) || null) !== (f.base || null)) throw new Error('別の画面で先に保存されていました（' + f.path + '）。上書きせずに止めました。画面を読み込み直してから、もう一度やり直してください。');
+      entries.push({ path: f.path, mode: '100644', type: 'blob', sha: null });
+      continue;
+    }
     let text = f.text;
     if (f.build) {
       const sha = now.get(f.path);
@@ -289,8 +305,8 @@ async function saveBatch(ch, message) {
     for (let k = arr.length - 1; k >= 0; k--) if (drop.has(arr[k].id)) { arr.splice(k, 1); touchedJ.add(fy); }
   }
   for (const j of ch.put) {
-    const fy = String(F.fiscalYear(j.date));
-    if (!journals[fy]) journals[fy] = { data: { fiscalYear: Number(fy), journals: [] }, sha: null };
+    const fy = monthKey(j.date);   // 中身は月（v0.13.0）
+    if (!journals[fy]) journals[fy] = { data: { month: fy, journals: [] }, sha: null };
     journals[fy].data.journals.push(j);
     touchedJ.add(fy);
     hist.push({ at: now, op: old.has(j.id) ? 'edit' : 'add', id: j.id, before: old.get(j.id) || null, after: j });
