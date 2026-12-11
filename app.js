@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.12.9';
+const VERSION = '0.12.10';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -310,8 +310,8 @@ function renderStatus() {
     const num = a.last4.length ? a.last4.map((n) => '…' + n).join('・') : '<span class="muted">未登録</span>';
     const head = '<td>' + kind + '</td><td>' + esc(a.name) + '</td><td>' + num + '</td>';
     if (!mine.length) {
-      red++;
-      return '<tr class="stale">' + head + '<td><b>取り込みなし</b></td><td></td></tr>';
+      // 取引が無いだけなので、赤くしない・数えない（v0.12.10 代表者指示）
+      return '<tr>' + head + '<td class="muted">取り込みなし</td><td></td></tr>';
     }
     const lastImport = mine.reduce((m, r) => (r.importedAt > m ? r.importedAt : m), '');
     const lastDate = mine.reduce((m, r) => (r.date > m ? r.date : m), '');
