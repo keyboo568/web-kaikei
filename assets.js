@@ -11,6 +11,7 @@ const DEP_EXP = '減価償却費・原価';   // 借方の科目（ふだんの�
 const METHOD_LABEL = { straight: '定額法', none: '償却しない', done: '償却済み' };
 
 // assetsF.data = { assets: [{ id, name, account, dept, method, cost, acq, start, life, rate, from, open, exp, removed, memo }] }
+//   month: 毎月の償却額を決めておくとき（無ければ 1年分÷12 の切り捨て）
 //   from: open（期首の帳簿価額）がどの年度の期首か。open は from 年度の11月1日の帳簿価額
 let assetsF = { data: { assets: [] }, sha: null };
 let faState = { fy: null, msg: '' };
@@ -58,10 +59,10 @@ function monthlyDep(a, fy) {
   if (!y || !y.dep || !ms.length) return out;
   const n = ms.length;
   const total = Math.floor(Math.floor(a.cost * a.rate + 1e-9) * n / 12);   // 残りを気にしないときの今期分
-  const per = Math.floor(total / n);
+  const per = a.month > 0 ? a.month : Math.floor(total / n);   // month：毎月の額を決めた資産（差は使った最後の月＝ふつうは決算の10月で合わせる。v0.14.2）
   let left = y.dep;
   ms.forEach((m, i) => {
-    const v = Math.min(i === n - 1 ? total - per * (n - 1) : per, left);
+    const v = i === n - 1 ? Math.min(Math.max(total - per * (n - 1), 0), left) : Math.min(per, left);
     if (v > 0) out.set(m, v);
     left -= v;
   });
@@ -203,7 +204,7 @@ function readAssetForm() {
   if (o.removed && o.removed < o.acq) return [null, '除却・売却した日が取得日より前です'];
   // 取得価額や日付を変えたときは、マネーフォワードの期首の値ではなく、取得価額から計算し直す（確かめるのは保存のとき）
   if (faEd.from && (o.cost !== faEd.cost || o.start !== faEd.start || o.rate !== faEd.rate || o.method !== faEd.method)) {
-    delete o.from; delete o.open;
+    delete o.from; delete o.open; delete o.month;
   }
   for (const k of ['removed', 'memo']) if (!o[k]) delete o[k];
   return [o, ''];
