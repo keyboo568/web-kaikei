@@ -76,6 +76,7 @@ const depId = (ym) => 'dep-' + ym;
 function wantedDepJournals() {
   const out = new Map();
   const start = F.START_DATE.slice(0, 7), now = today().slice(0, 7);
+  const tax = (mList('taxes').find((t) => t.name === '対象外') || {}).id || '';   // 償却は消費税の対象外（v0.14.3）
   const fys = new Set();
   for (let fy = F.fiscalYear(F.START_DATE); fy <= F.fiscalYear(today()); fy++) fys.add(fy);
   for (const fy of fys) {
@@ -86,8 +87,8 @@ function wantedDepJournals() {
         const v = monthlyDep(a, fy).get(ym);
         if (!v) continue;
         const memo = '減価償却費 ' + a.name;
-        lines.push({ side: 'dr', account: a.exp || accIdByName(DEP_EXP), ...(a.dept ? { dept: a.dept } : {}), amount: v, memo });
-        lines.push({ side: 'cr', account: a.account, amount: v, memo });
+        lines.push({ side: 'dr', account: a.exp || accIdByName(DEP_EXP), ...(a.dept ? { dept: a.dept } : {}), ...(tax ? { tax } : {}), amount: v, memo });
+        lines.push({ side: 'cr', account: a.account, ...(tax ? { tax } : {}), amount: v, memo });
       }
       if (lines.length) out.set(depId(ym), { id: depId(ym), date: lastDay(ym), lines, stmts: [], src: DEP_SRC });
     }
@@ -98,7 +99,7 @@ function wantedDepJournals() {
 function depChanges() {
   const want = wantedDepJournals();
   const have = allJournals().filter((j) => j.src === DEP_SRC);
-  const key = (j) => JSON.stringify([j.date, j.lines.map((l) => [l.side, l.account, l.dept || '', l.amount, l.memo || ''])]);
+  const key = (j) => JSON.stringify([j.date, j.lines.map((l) => [l.side, l.account, l.dept || '', l.tax || '', l.amount, l.memo || ''])]);
   const now = new Date().toISOString();
   const put = [], del = [];
   for (const [id, w] of want) {
