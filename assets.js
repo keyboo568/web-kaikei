@@ -49,14 +49,22 @@ function assetYear(a, fy) {
     open -= dep;
   }
 }
-// 年度 fy の月ごとの償却額（月割り。端数は使った最後の月に寄せる）
+// 年度 fy の月ごとの償却額。毎月同じ額（1年分÷12）で、端数は使った最後の月に寄せる
+// 帳簿価額が残り少ない資産は、12か月に薄めず、毎月同じ額のまま残り1円になったところで終わる（v0.14.1 代表者指示。税理士の資料・マネフォと同じ）
 function monthlyDep(a, fy) {
   const y = assetYear(a, fy);
   const ms = serviceMonths(a, fy);
   const out = new Map();
   if (!y || !y.dep || !ms.length) return out;
-  const per = Math.floor(y.dep / ms.length);
-  ms.forEach((m, i) => out.set(m, i === ms.length - 1 ? y.dep - per * (ms.length - 1) : per));
+  const n = ms.length;
+  const total = Math.floor(Math.floor(a.cost * a.rate + 1e-9) * n / 12);   // 残りを気にしないときの今期分
+  const per = Math.floor(total / n);
+  let left = y.dep;
+  ms.forEach((m, i) => {
+    const v = Math.min(i === n - 1 ? total - per * (n - 1) : per, left);
+    if (v > 0) out.set(m, v);
+    left -= v;
+  });
   return out;
 }
 
