@@ -23,11 +23,11 @@ const assetList = () => assetsF.data.assets || [];
 const accIdByName = (name) => (mList('accounts').find((a) => a.name === name) || {}).id || '';
 
 // ---------- 計算 ----------
-// 年度 fy の中で使っている月（11月=0 … 10月=11）。使い始めの月から、除却した月まで
+// 年度 fy の中で償却する月（11月=0 … 10月=11）。使い始めの月から、除却・売却した月の前の月まで（売った月から0円。v0.14.0 代表者指示）
 function serviceMonths(a, fy) {
   const ms = monthsOf(fy);
   const s = (a.start || a.acq || '').slice(0, 7), r = (a.removed || '').slice(0, 7);
-  return ms.filter((m) => m >= s && (!r || m <= r));
+  return ms.filter((m) => m >= s && (!r || m < r));
 }
 // 1年分の償却額：取得価額×償却率（円未満切り捨て）を使った月数で割り、帳簿価額が1円残るところで止める
 function annualDep(a, fy, openBook) {
@@ -170,7 +170,7 @@ function openAsset(id) {
     + '<label>除却・売却した日<input id="fe-removed" type="date" value="' + esc(faEd.removed || '') + '"></label>'
     + '<label>メモ<input id="fe-memo" value="' + esc(faEd.memo || '') + '"></label>'
     + (a && a.from ? '<p class="muted">' + a.from + '年10月期の期首の帳簿価額 ' + yen(a.open) + '円（マネーフォワードから）をもとに計算しています。' + (y ? '今期の償却 ' + yen(y.dep) + '円。' : '') + '</p>' : '')
-    + '<p class="muted">除却・売却した日を入れると、その月で償却を止めます。帳簿から外す仕訳（売却益・除却損）は「仕訳入力」で入れてください。</p>'
+    + '<p class="muted">除却・売却した日を入れると、その月から償却を0円にします（前の月までは償却します）。帳簿から外す仕訳（売却益・除却損）は「仕訳入力」で入れてください。</p>'
     + '<p id="fe-error" class="ng"></p>'
     + '<div class="row"><button type="button" id="fe-save" class="primary">保存</button><button type="button" id="fe-cancel">やめる</button>'
     + (a ? '<button type="button" id="fe-del" class="danger">この資産を消す</button>' : '') + '</div>';

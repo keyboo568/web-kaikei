@@ -129,7 +129,6 @@ function findRules(r) {
   const score = (x) => [MATCH_RANK[x.match] || 1, x.accounts && x.accounts.length ? 1 : 0, x.min != null || x.max != null ? 1 : 0, norm(x.text).length, x.at || ''];
   return (rulesF.data.rules || []).filter((x) => ruleHits(x, r)).sort((a, b) => cmpArr(score(b), score(a)));
 }
-const findRule = (r) => findRules(r)[0] || null;
 // ルールの中身を1行で（「ＦＡＮＣＬＯＶＥ」と完全に同じ・どの口座でも → 通信費／情報システム）
 function ruleBrief(x) {
   const accs = (x.accounts || []).map((id) => (F.accountById(id) || {}).name || id);
@@ -214,16 +213,22 @@ function draftFromPast(r, past) {
     side: l.side, account: l.account, sub: l.sub || '', partner: l.partner || '', dept: l.dept || '', tax: l.tax || '', biz: l.biz || '',
     memo: l.memo === oldR.desc ? r.desc : l.memo, amt: 'fixed', amount: l.amount,
   }));
+  // 内訳が2行以上で、前回と明細の金額が違うときは、前回の金額を使わない（毎回入れる形にして、入れるまで確定できない。v0.14.0）
+  const changed = counter.length > 1 && Math.abs(r.amount) !== Math.abs(oldR.amount);
+  if (changed) for (const l of counter) { l.amt = 'input'; l.amount = null; }
   const cs = counterSide(r);
   for (let i = counter.length - 1; i >= 0; i--) if (counter[i].side === cs) { counter[i].amt = 'rest'; break; }
   const lines = [moneyLine(r)].concat(counter);
   settleRest(lines);
-  return { date: r.date, lines, from: { type: 'past', id: j.id } };
+  return { date: r.date, lines, from: { type: 'past', id: j.id, changed } };
 }
+// ルールの中身（科目・部門・摘要・金額の決め方など）が同じかを比べるための文字
+const ruleBody = (x) => JSON.stringify((x.lines || []).map((l) => [l.side || '', l.account || '', l.sub || '', l.partner || '', l.dept || '', l.tax || '', l.biz || '', l.memo || '', l.amt || 'rest', l.amt === 'fixed' ? Number(l.amount) : null]));
 
 function candidateFor(r) {
-  const rule = findRule(r);
-  if (rule) return draftFromRule(r, rule);
+  const hits = findRules(r);
+  // nRules：当たったルールの本数／mixed：その中身が違う（「まとめて確定」に入れない。v0.14.0）
+  if (hits.length) return { ...draftFromRule(r, hits[0]), nRules: hits.length, mixed: new Set(hits.map(ruleBody)).size > 1 };
   const past = findPast(r);
   if (past) return draftFromPast(r, past);
   return null;
@@ -408,7 +413,7 @@ function linesBrief(lines, warn) {
 function draftWarn(r, d) {
   if (!linkOf(r)) return 'この口座の科目が未設定です（マスタ →「口座と科目」）';
   if (d.lines.some((l) => !l.account)) return '科目が空の行があります';
-  if (d.lines.some((l) => !(Number(l.amount) > 0))) return '金額を入れてください';
+  if (d.lines.some((l) => !(Number(l.amount) > 0))) return d.from.changed ? '前回と金額が違うので、内訳の金額を入れてください' : '金額を入れてください';
   const s = sums(d.lines);
   if (s.dr !== s.cr) return '借方と貸方が合いません';
   return '';
@@ -419,6 +424,7 @@ function linesDetail(lines, warn) {
   const show = counter.length ? counter : lines;
   const memo = (show.find((l) => l.memo) || lines.find((l) => l.memo) || {}).memo || '';
   const item = (k, v) => (v ? '<span class="k">' + k + '</span>' + esc(v) : '');
+  if (counter.length > 1) return linesTable(lines) + (warn ? '<div class="ng">' + warn + '</div>' : '');
   return (memo ? '<div class="cand-memo">→ ' + esc(memo) + '</div>' : '')
     + show.map((l) => {
       const a = accById(l.account), sb = subOf(l.account, l.sub), p = partnerById(l.partner), d = deptById(l.dept);
@@ -428,6 +434,22 @@ function linesDetail(lines, warn) {
         .concat(show.length > 1 ? [item('金額', yen(Number(l.amount)))] : []).filter(Boolean);
       return '<div class="cand-line">' + parts.join('') + '</div>';
     }).join('') + (warn ? '<div class="ng">' + warn + '</div>' : '');
+}
+// 2行以上の候補：はじめから借方・貸方の表で見せる（v0.14.0 代表者指示）。0円以下・空の金額は赤くする
+function linesTable(lines) {
+  const half = (l) => {
+    if (!l) return '<td></td><td class="num"></td>';
+    const a = accById(l.account), p = partnerById(l.partner), d = deptById(l.dept);
+    const name = a ? esc(accLabel(l.account, l.sub)) : '（科目なし）';
+    const extra = [p && p.name, d && deptLabel(d), l.money ? '' : l.memo].filter(Boolean).join('・');
+    const ok = Number(l.amount) > 0;
+    // ほかの行の金額がまだ空なら、「残り全部」の行は金額が決まっていない
+    const wait = l.amt === 'rest' && lines.some((x) => x !== l && x.amount == null);
+    return '<td>' + (a && a.cat === '売上原価' ? '<span class="cost">' + name + '</span>' : name) + (extra ? '<div class="muted">' + esc(extra) + '</div>' : '') + '</td>'
+      + '<td class="num' + (ok || wait ? '' : ' ng') + '">' + (wait ? '<span class="muted">残り</span>' : ok ? yen(Number(l.amount)) : l.amount == null || Number(l.amount) === 0 ? '未入力' : yen(Number(l.amount))) + '</td>';
+  };
+  return '<table class="cand-table"><thead><tr><th>借方</th><th class="num">金額</th><th>貸方</th><th class="num">金額</th></tr></thead><tbody>'
+    + pairRows(lines).map((x) => '<tr>' + half(x.dr) + half(x.cr) + '</tr>').join('') + '</tbody></table>';
 }
 function candCell(r) {
   if (r.ignored) {
@@ -441,11 +463,11 @@ function candCell(r) {
   const d = drafts.get(r.id);
   if (!d) return '<span class="muted">候補なし</span>';
   // ルールが2本以上当たるときは「ルール×本数」を色付きで（v0.12.6 代表者指示）
-  const nRules = d.from.type === 'rule' ? findRules(r).length : 0;
+  const nRules = d.nRules || 0;
   const tag = d.from.type !== 'rule' ? '<span class="tag past">前と同じ</span>'
     : nRules > 1 ? '<span class="tag rule multi" title="当たるルールが' + nRules + '本あります。行を押すと選べます">ルール×' + nRules + '</span>'
     : '<span class="tag rule">ルール</span>';
-  return tag + linesDetail(d.lines, isComplete(d) ? '' : draftWarn(r, d));
+  return tag + (d.mixed ? ' <span class="muted">中身が違うルールがあります（まとめて確定には入りません）</span>' : '') + linesDetail(d.lines, isComplete(d) ? '' : draftWarn(r, d));
 }
 function opsCell(r) {
   if (r.ignored) return '<button type="button" class="small" data-act="restore" data-id="' + r.id + '">戻す</button>';
@@ -456,8 +478,10 @@ function opsCell(r) {
     + (d ? '' : '<button type="button" class="small" data-act="edit" data-id="' + r.id + '">仕訳を入れる</button>')
     + '<button type="button" class="small ign-btn" data-act="ignore" data-id="' + r.id + '" title="口座間の振替で2行できたときの片方など。あとで戻せます">無視</button>';
 }
+// まとめて確定に入れてよいか：候補がそろっていて、中身の違うルールが当たっていない（v0.14.0 代表者指示）
+const canBulk = (d) => isComplete(d) && !d.mixed;
 function pickCell(r) {
-  if (r.journalized || r.ignored || !isComplete(drafts.get(r.id))) return '<td class="pick"></td>';
+  if (r.journalized || r.ignored || !canBulk(drafts.get(r.id))) return '<td class="pick"></td>';
   return '<td class="pick"><input type="checkbox" class="pick" data-id="' + r.id + '"' + (picked.has(r.id) ? ' checked' : '') + '></td>';
 }
 // 明細一覧を描く前に候補を作る
@@ -465,7 +489,7 @@ function prepareDrafts(rows) {
   buildPastIndex();
   drafts = new Map();
   for (const r of rows) if (!r.journalized && !r.ignored) { const d = candidateFor(r); if (d) drafts.set(r.id, d); }
-  const ready = new Set(rows.filter((r) => !r.journalized && !r.ignored && isComplete(drafts.get(r.id))).map((r) => r.id));
+  const ready = new Set(rows.filter((r) => !r.journalized && !r.ignored && canBulk(drafts.get(r.id))).map((r) => r.id));
   for (const id of [...picked]) if (!ready.has(id)) picked.delete(id);
   return ready;
 }
@@ -566,10 +590,11 @@ function buildEd({ stmt = null, journal = null, tpl = null, date = null } = {}) 
   const e = {
     stmt, journal, from, date, lines, rows: pairRows(lines), tpl: tpl ? tpl.id : null, adjust: !!((journal && journal.adjust) || (tpl && tpl.adjust)),
     rule: {
-      on: !!stmt && !journal,
+      on: !!stmt && !journal && !rule,   // もうルールがある明細では、はじめはオフ（v0.14.0 代表者指示）
       text: rule ? rule.text : stmt ? keywordOf(stmt.desc) : '',
       match: rule ? rule.match : 'contains',
       scope: rule && rule.accounts && rule.accounts.length ? 'this' : 'any',
+      min: rule && rule.min != null ? rule.min : null, max: rule && rule.max != null ? rule.max : null,
     },
   };
   e.lines = e.rows.flatMap((r) => [r.dr, r.cr]).filter(Boolean);
@@ -720,7 +745,7 @@ function applyDraft(d) {
   ed.rows = pairRows(ed.lines);
   syncLines();
   const rule = d.from.type === 'rule' ? (rulesF.data.rules || []).find((x) => x.id === d.from.id) : null;
-  if (rule) Object.assign(ed.rule, { text: rule.text, match: rule.match, scope: rule.accounts && rule.accounts.length ? 'this' : 'any' });
+  if (rule) Object.assign(ed.rule, { text: rule.text, match: rule.match, scope: rule.accounts && rule.accounts.length ? 'this' : 'any', min: rule.min != null ? rule.min : null, max: rule.max != null ? rule.max : null });
 }
 
 function renderTotals() {
@@ -743,6 +768,8 @@ function renderRuleBox() {
       + '<label>摘要に <input id="r-text" value="' + esc(R.text) + '" autocomplete="off"></label>'
       + '<label><select id="r-match">' + Object.entries(MATCH_LABEL).map(([k, v]) => '<option value="' + k + '"' + (k === R.match ? ' selected' : '') + '>' + v + '</option>').join('') + '</select> とき</label>'
       + '<label>口座 <select id="r-scope"><option value="any"' + (R.scope === 'any' ? ' selected' : '') + '>どの口座でも</option><option value="this"' + (R.scope === 'this' ? ' selected' : '') + '>' + esc(acc ? acc.name : '') + 'だけ</option></select></label>'
+      + '<label>金額 <input id="r-min" class="r-yen" inputmode="numeric" value="' + comma(R.min) + '" autocomplete="off"> 円以上</label>'
+      + '<label><input id="r-max" class="r-yen" inputmode="numeric" value="' + comma(R.max) + '" autocomplete="off"> 円以下（空なら、どの金額でも）</label>'
       + '</div>';
     if (counter.length > 1) {
       h += '<p class="muted">次からの金額：</p><table class="r-amt"><tbody>' + counter.map(([l, i]) => '<tr><td>' + (l.side === 'dr' ? '借方' : '貸方') + '　' + esc(accLabel(l.account, l.sub)) + '</td><td><select data-amt="' + i + '">'
@@ -799,7 +826,7 @@ function readField(l, k, el) {
     l.dept = d ? d.id : '';
     return;
   }
-  if (k === 'amount') { const n = amountOf(v); l.amount = n; l.amt = 'fixed'; if (v !== '' && n == null) el.classList.add('bad'); return 'totals'; }
+  if (k === 'amount') { const n = amountOf(v); l.amount = n; if (l.amt !== 'input') l.amt = 'fixed'; if (v !== '' && n == null) el.classList.add('bad'); return 'totals'; }
   l[k] = v; // tax・biz
 }
 
@@ -878,6 +905,7 @@ function setupJournalEditor() {
     readField(l, 'amount', el);
     refreshRest(); // ほかの行の金額を変えたら、「残り」の行を合わせ直す
     renderTotals();
+    renderRuleBox(); // 「次からの金額」の表示も、今の決め方に合わせる（v0.14.0）
   });
   tbody.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-del]');
@@ -906,7 +934,11 @@ function setupJournalEditor() {
     else if (el.id === 'r-scope') ed.rule.scope = el.value;
     else if (el.dataset.amt != null) ed.lines[Number(el.dataset.amt)].amt = el.value;
   });
-  $('j-rule').addEventListener('input', (e) => { if (e.target.id === 'r-text') ed.rule.text = e.target.value; });
+  $('j-rule').addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.id === 'r-text') ed.rule.text = el.value;
+    else if (el.id === 'r-min' || el.id === 'r-max') { formatAmountInput(el); ed.rule[el.id === 'r-min' ? 'min' : 'max'] = amountOf(el.value); }
+  });
   $('j-cancel').addEventListener('click', () => {
     if (edHost !== 'tab') { $('j-dialog').close(); return; }
     if (ed.lines.some((l) => l.account || Number(l.amount) > 0) && !confirm('入れた中身を消して、まっさらにしますか？')) return;
@@ -949,11 +981,17 @@ function checkEditor() {
   if (!ed.lines.some((l) => l.side === 'dr') || !ed.lines.some((l) => l.side === 'cr')) return '借方と貸方の両方を入れてください';
   const t = sums(ed.lines);
   if (t.dr !== t.cr) return '借方と貸方の合計が合いません（差額 ' + yen(Math.abs(t.dr - t.cr)) + '円）';
-  if (ed.stmt && ed.rule.on && !norm(ed.rule.text)) return '「次から同じにする」の摘要の文字を入れてください';
+  if (ed.stmt && ed.rule.on) {
+    const R = ed.rule, amt = Math.abs(ed.stmt.amount);
+    if (!norm(R.text)) return '「次から同じにする」の摘要の文字を入れてください';
+    if (R.min != null && R.max != null && R.min > R.max) return '「次から同じにする」の金額は、「以上」を「以下」より小さくしてください';
+    if ((R.min != null && amt < R.min) || (R.max != null && amt > R.max)) return '「次から同じにする」の金額の範囲に、この明細の ' + yen(amt) + '円 が入っていません';
+  }
   return '';
 }
 
 // 「次から同じにする」：ルールを作る（同じ条件のルールがあれば中身を入れ替える）
+// 結果：{ list 新しいルールの一覧, old 書き換える前のルール（無ければ null）, rule できたルール }
 function rulesWith(stmt, lines) {
   const R = ed.rule;
   const accounts = R.scope === 'this' ? [stmt.account] : [];
@@ -968,16 +1006,18 @@ function rulesWith(stmt, lines) {
   });
   const list = (rulesF.data.rules || []).map((x) => ({ ...x }));
   const same = (x) => norm(x.text) === norm(R.text) && x.match === R.match && x.dir === dirOf(stmt)
-    && (x.accounts || []).join() === accounts.join() && x.min == null && x.max == null;
+    && (x.accounts || []).join() === accounts.join() && (x.min ?? null) === (R.min ?? null) && (x.max ?? null) === (R.max ?? null);
   const now = new Date().toISOString();
   let hit = ed.from && ed.from.type === 'rule' ? list.find((x) => x.id === ed.from.id && same(x)) : null;
   if (!hit) hit = list.find(same);
+  const old = hit ? { ...hit } : null;
   if (hit) {
     Object.assign(hit, { lines: rl, upd: now, unused: false });
   } else {
-    list.push({ id: nextId('R', list, 4), text: R.text.trim(), match: R.match, dir: dirOf(stmt), accounts, lines: rl, from: 'user', at: now });
+    hit = { id: nextId('R', list, 4), text: R.text.trim(), match: R.match, dir: dirOf(stmt), accounts, ...(R.min != null ? { min: R.min } : {}), ...(R.max != null ? { max: R.max } : {}), lines: rl, from: 'user', at: now };
+    list.push(hit);
   }
-  return list;
+  return { list, old, rule: hit };
 }
 
 async function saveEditor() {
@@ -988,7 +1028,11 @@ async function saveEditor() {
   const now = new Date().toISOString();
   const stmtIds = ed.journal ? ed.journal.stmts || [] : ed.stmt ? [ed.stmt.id] : [];
   const j = makeJournal(ed.journal, ed.date, ed.lines, stmtIds, now, $('j-adjust').checked);
-  const rules = ed.stmt && ed.rule.on ? rulesWith(ed.stmt, ed.lines) : null;
+  const made = ed.stmt && ed.rule.on ? rulesWith(ed.stmt, ed.lines) : null;
+  // 今あるルールの中身が変わるときは、書き換える前に確かめる（v0.14.0 代表者指示）
+  if (made && made.old && ruleBody(made.old) !== ruleBody(made.rule)
+    && !confirm('今あるルールを書き換えます。\n\n今：' + ruleBrief(made.old) + '\n新：' + ruleBrief(made.rule) + '\n\n次から、このルールに当たる明細は全部「新」の中身になります。書き換えますか？\n（この明細だけ直すときは、キャンセルして「次から同じにする」を外してください）')) return;
+  const rules = made ? made.list : null;
   const label = ed.stmt ? ed.stmt.desc : (ed.lines[0].memo || '');
   const inTab = edHost === 'tab';
   const ok = await saveOrReload(() => saveBatch({ put: [j], del: [], rules },
