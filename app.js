@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.14.4';
+const VERSION = '0.14.5';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -336,13 +336,31 @@ async function importUnread(path) {
 
 // 取り込み状況：銀行は「最終取込日」の表、クレカは月別の表に分ける（v0.14.4 代表者指示）
 const CARD_MONTHS = 3;  // クレカの表に並べる月の数（今月を含む直近）
-function cardCell(rows) {
+// カードの確定日（カード会社の確定メールの日付から。v0.14.5 代表者指示）
+//   close：締め日（0＝月末）　day：確定する日　after：締めた月から何か月後に確定するか
+//   オリコ：月末締め → 翌月15日ごろ「ご利用明細更新のお知らせ」
+//   JCB：15日締め → その月の25日「お振替内容確定のご案内」
+const CARD_CONFIRM = { orico: { close: 0, day: 15, after: 1 }, jcb: { close: 15, day: 25, after: 0 } };
+function confirmDate(account, date) {
+  const c = CARD_CONFIRM[account];
+  if (!c) return '';
+  let y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7));
+  if (c.close && Number(date.slice(8, 10)) > c.close) m++;   // 締め日より後の利用は、次の締めに入る
+  m += c.after;
+  y += Math.floor((m - 1) / 12); m = (m - 1) % 12 + 1;
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(c.day).padStart(2, '0');
+}
+function cardCell(account, rows) {
   if (!rows.length) return '<td class="c muted">ー</td>';
-  // 確定のCSVをまだ待っている明細（未確定。未照合は除く）が1件でもあれば、最後の利用日を出す
+  // 確定のCSVをまだ待っている明細（未確定。未照合は除く）が1件でもあれば、最後の利用日と確定日を出す
   const wait = rows.filter((r) => r.confirmed === false && !r.unmatched);
   if (wait.length) {
     const last = rows.reduce((m, r) => (r.date > m ? r.date : m), '');
-    return '<td class="c">〜' + Number(last.slice(5, 7)) + '/' + Number(last.slice(8, 10)) + '</td>';
+    const first = wait.reduce((m, r) => (r.date < m ? r.date : m), '9999');
+    const cd = confirmDate(account, first), md = (d) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+    const t = new Date(), today = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    const note = !cd ? '' : cd <= today ? '<div class="ng">' + md(cd) + '確定済み・確定を取り込む</div>' : '<div class="muted">確定 ' + md(cd) + 'ごろ</div>';
+    return '<td class="c">〜' + md(last) + note + '</td>';
   }
   // 全部確定なら◯。確定のCSVに無かった明細（未照合）だけが残るときは件数を添える
   const um = rows.filter((r) => r.confirmed === false && r.unmatched).length;
@@ -378,11 +396,11 @@ function renderStatus() {
   for (let i = CARD_MONTHS - 1; i >= 0; i--) { const d = new Date(t.getFullYear(), t.getMonth() - i, 1); months.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
   const card = F.ACCOUNTS.filter((a) => a.kind === 'card').map((a) => {
     const mine = rows.filter((r) => r.account === a.id);
-    return '<tr><td>' + esc(a.name) + '</td><td>' + num(a) + '</td>' + months.map((m) => cardCell(mine.filter((r) => r.date.startsWith(m)))).join('') + '</tr>';
+    return '<tr><td>' + esc(a.name) + '</td><td>' + num(a) + '</td>' + months.map((m) => cardCell(a.id, mine.filter((r) => r.date.startsWith(m)))).join('') + '</tr>';
   }).join('');
   $('status').innerHTML = '<h3>銀行</h3><p>' + (msg.length ? msg.join('<br>') : '<span class="ok">どの銀行も ' + WARN_DAYS + '日以内に取り込んでいます</span>') + '</p>'
     + '<table><thead><tr><th>口座名</th><th>口座番号（末尾）</th><th>最終取込日</th><th>明細の日付</th></tr></thead><tbody>' + bank + '</tbody></table>'
-    + '<h3>クレカ（利用日の月ごと）</h3><p class="muted">◯＝その月の明細が全部確定　〜日付＝確定を待っている明細がある（その日の利用まで入っている）　ー＝明細なし</p>'
+    + '<h3>クレカ（利用日の月ごと）</h3><p class="muted">◯＝その月の明細が全部確定　〜日付＝確定を待っている明細がある（その日の利用まで入っている。下に確定日。赤は確定済みなので確定のCSVを取り込む）　ー＝明細なし<br>確定日：オリコ＝月末締め・翌月15日ごろ　JCB＝15日締め・その月の25日</p>'
     + '<table class="cardmon"><thead><tr><th>カード</th><th>番号（末尾）</th>' + months.map((m) => '<th class="c">' + Number(m.slice(5)) + '月</th>').join('') + '</tr></thead><tbody>' + card + '</tbody></table>';
 }
 
