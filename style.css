@@ -205,6 +205,8 @@ details.acc .subs table { margin-bottom: 6px; }
 #status tr.stale td { color: var(--ng); background: rgba(198, 40, 40, .06); }
 #status tr.warn td { color: var(--warn); background: rgba(154, 103, 0, .08); }
 #status td { white-space: nowrap; }
+#status .cardmon th.c, #status .cardmon td.c { text-align: center; min-width: 7em; }
+#status h3 { margin: 12px 0 4px; font-size: 15px; }
 
 /* v0.6.0 仕訳の入力と確定 */
 main { max-width: 1180px; }

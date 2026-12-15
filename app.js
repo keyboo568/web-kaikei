@@ -3,7 +3,7 @@
 // ドロップ → 読み込み（形を見分けて1行ずつに） → 取り込む前に「新しく入る／重複／記帳開始前」を見せる → 取り込む
 // データは GitHub の非公開の置き場に保存する。鍵は端末ごとに1回入れ、ブラウザの中にだけ保存する。
 
-const VERSION = '0.14.3';
+const VERSION = '0.14.4';
 
 const API = 'https://api.github.com';
 const IMPORT_DIR = 'imports';
@@ -334,16 +334,29 @@ async function importUnread(path) {
   }
 }
 
+// 取り込み状況：銀行は「最終取込日」の表、クレカは月別の表に分ける（v0.14.4 代表者指示）
+const CARD_MONTHS = 3;  // クレカの表に並べる月の数（今月を含む直近）
+function cardCell(rows) {
+  if (!rows.length) return '<td class="c muted">ー</td>';
+  // 確定のCSVをまだ待っている明細（未確定。未照合は除く）が1件でもあれば、最後の利用日を出す
+  const wait = rows.filter((r) => r.confirmed === false && !r.unmatched);
+  if (wait.length) {
+    const last = rows.reduce((m, r) => (r.date > m ? r.date : m), '');
+    return '<td class="c">〜' + Number(last.slice(5, 7)) + '/' + Number(last.slice(8, 10)) + '</td>';
+  }
+  // 全部確定なら◯。確定のCSVに無かった明細（未照合）だけが残るときは件数を添える
+  const um = rows.filter((r) => r.confirmed === false && r.unmatched).length;
+  return '<td class="c ok">◯' + (um ? '<span class="ng">（未照合' + um + '件）</span>' : '') + '</td>';
+}
 function renderStatus() {
   renderUnmatched();
   renderUnread();
   const rows = allRows();
+  const num = (a) => (a.last4.length ? a.last4.map((n) => '…' + n).join('・') : '<span class="muted">未登録</span>');
   let red = 0, yellow = 0;
-  const html = F.ACCOUNTS.map((a) => {
+  const bank = F.ACCOUNTS.filter((a) => a.kind !== 'card').map((a) => {
     const mine = rows.filter((r) => r.account === a.id);
-    const kind = a.kind === 'card' ? 'クレカ' : '銀行';
-    const num = a.last4.length ? a.last4.map((n) => '…' + n).join('・') : '<span class="muted">未登録</span>';
-    const head = '<td>' + kind + '</td><td>' + esc(a.name) + '</td><td>' + num + '</td>';
+    const head = '<td>' + esc(a.name) + '</td><td>' + num(a) + '</td>';
     if (!mine.length) {
       // 取引が無いだけなので、赤くしない・数えない（v0.12.10 代表者指示）
       return '<tr>' + head + '<td class="muted">取り込みなし</td><td></td></tr>';
@@ -358,11 +371,19 @@ function renderStatus() {
       + '<td>' + ymd(lastDate) + ' まで</td></tr>';
   }).join('');
   const msg = [];
-  if (red) msg.push('<span class="ng">' + STALE_DAYS + '日以上取り込んでいない口座・カードが ' + red + ' 件（赤い行）</span>');
-  if (yellow) msg.push('<span class="skip">' + WARN_DAYS + '日以上取り込んでいない口座・カードが ' + yellow + ' 件（黄色い行）</span>');
-  $('status').innerHTML = '<p>' + (msg.length ? msg.join('<br>') : '<span class="ok">どの口座・カードも ' + WARN_DAYS + '日以内に取り込んでいます</span>') + '</p>'
-    + '<table><thead><tr><th>種類</th><th>口座名</th><th>口座番号（末尾）</th><th>最終取込日</th><th>明細の日付</th></tr></thead><tbody>'
-    + html + '</tbody></table>';
+  if (red) msg.push('<span class="ng">' + STALE_DAYS + '日以上取り込んでいない銀行が ' + red + ' 件（赤い行）</span>');
+  if (yellow) msg.push('<span class="skip">' + WARN_DAYS + '日以上取り込んでいない銀行が ' + yellow + ' 件（黄色い行）</span>');
+  // クレカ：利用日の月ごとに、確定なら◯、未確定だけなら最後の利用日、明細が無ければ「ー」
+  const t = new Date(), months = [];
+  for (let i = CARD_MONTHS - 1; i >= 0; i--) { const d = new Date(t.getFullYear(), t.getMonth() - i, 1); months.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+  const card = F.ACCOUNTS.filter((a) => a.kind === 'card').map((a) => {
+    const mine = rows.filter((r) => r.account === a.id);
+    return '<tr><td>' + esc(a.name) + '</td><td>' + num(a) + '</td>' + months.map((m) => cardCell(mine.filter((r) => r.date.startsWith(m)))).join('') + '</tr>';
+  }).join('');
+  $('status').innerHTML = '<h3>銀行</h3><p>' + (msg.length ? msg.join('<br>') : '<span class="ok">どの銀行も ' + WARN_DAYS + '日以内に取り込んでいます</span>') + '</p>'
+    + '<table><thead><tr><th>口座名</th><th>口座番号（末尾）</th><th>最終取込日</th><th>明細の日付</th></tr></thead><tbody>' + bank + '</tbody></table>'
+    + '<h3>クレカ（利用日の月ごと）</h3><p class="muted">◯＝その月の明細が全部確定　〜日付＝確定を待っている明細がある（その日の利用まで入っている）　ー＝明細なし</p>'
+    + '<table class="cardmon"><thead><tr><th>カード</th><th>番号（末尾）</th>' + months.map((m) => '<th class="c">' + Number(m.slice(5)) + '月</th>').join('') + '</tr></thead><tbody>' + card + '</tbody></table>';
 }
 
 
