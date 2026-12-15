@@ -172,7 +172,8 @@
   const PASTE_ORICO = { id: 'orico_pre', label: 'オリコの形（未確定・画面の貼り付け）', dedupe: 'fuzzy', pre: true };
   const ORICO_DATE = /^\*?\s*(\d{4}年\d{1,2}月\d{1,2}日)(.*)$/;
   const PAYCOUNT = /^(\d+回|リボ|ボーナス[^\s\d]*)/;
-  const isOricoPaste = (text) => /ご利用先など/.test(text) && /支払回数/.test(text) && /^\*?\s*\d{4}年\d{1,2}月\d{1,2}日/m.test(text);
+  // 確定のCSV（1行目が「ご契約番号,」）も同じ言葉と日付を含むので、貼り付けとは見なさない（v0.14.6）
+  const isOricoPaste = (text) => !/^\uFEFF?\s*ご契約番号,/.test(text) && /ご利用先など/.test(text) && /支払回数/.test(text) && /^\*?\s*\d{4}年\d{1,2}月\d{1,2}日/m.test(text);
   function readOricoPaste(text) {
     let lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
     const h = lines.findIndex((l) => l === 'ご利用金額');
